@@ -235,6 +235,10 @@ Transitions:
 
 #### 4.5. Message Exchange
 
+**End-of-phase signal:** a zero-length write or notification signals
+"I have no more messages in this phase."  Since a valid CoAP message is
+at least 4 bytes (the header), an empty payload is unambiguous.
+
 **Uplink (device to server):**
 
 1. Gateway subscribes to notifications (CCCD = 0x0001).
@@ -242,22 +246,32 @@ Transitions:
 3. Gateway forwards to server (Section 5.2) or caches (Section 5.4).
 4. If the gateway receives a server response, it writes the response
    to the CoAP Transfer characteristic.
-5. If the device has additional messages, it sends another Notification.
-   Otherwise, the device disconnects.
+5. If the device has additional messages, repeat from step 2.
+6. Device sends an empty notification (end-of-phase).
 
 **Downlink (server to device):**
 
-1. Gateway subscribes to notifications (CCCD = 0x0001).
-2. Gateway writes cached downlink message to CoAP Transfer.
-3. Device processes message, sends response via Notification.
-4. If the gateway has additional messages, it writes the next one.
-   Otherwise, the device disconnects.
+1. Gateway writes cached downlink message to CoAP Transfer.
+2. Device processes message, sends response via Notification.
+3. If the gateway has additional messages, repeat from step 1.
+4. Gateway writes an empty payload (end-of-phase).
 
-**Combined exchange:** uplink messages SHOULD be exchanged first,
-followed by downlink.
+**Combined exchange:** uplink phase SHOULD complete first, followed by
+downlink.  A typical combined exchange:
 
-**End-of-exchange:** if neither side sends a message within the
-inactivity timeout (Section 4.4), the device MUST disconnect.
+```
+Gateway connects, subscribes (CCCD = 0x0001)
+Device  ──[CoAP msg]──>  Gateway          uplink
+Device  ──[CoAP msg]──>  Gateway          uplink
+Device  ──[empty]──────>  Gateway          end of uplink phase
+Gateway ──[CoAP msg]──>  Device           downlink
+Gateway ──[empty]──────>  Device           end of downlink phase
+Device disconnects
+```
+
+**End-of-exchange:** after both phases complete, the device SHOULD
+disconnect.  If neither side sends a message within the inactivity
+timeout (Section 4.4), the device MUST disconnect as a fallback.
 
 
 ### 5. CoAP Message Handling
