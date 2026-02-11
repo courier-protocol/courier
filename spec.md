@@ -228,10 +228,10 @@ Transitions:
 **Device behavior:**
 
 - Device MUST accept incoming connections while in IDLE or ACTIVE state.
-- Device SHOULD disconnect after a configurable inactivity timeout
-  (RECOMMENDED: 5 seconds after the last message exchange).
-- Device MUST implement exponential backoff for reconnection attempts,
-  starting at 1 second with a maximum of 60 seconds.
+- To conserve battery, devices SHOULD disconnect after a configurable
+  inactivity timeout (RECOMMENDED: 5 seconds after the last message
+  exchange) and SHOULD implement exponential backoff for reconnection
+  attempts (RECOMMENDED: starting at 1 second, maximum 60 seconds).
 
 #### 4.5. Message Exchange
 
