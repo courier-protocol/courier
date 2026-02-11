@@ -131,16 +131,18 @@ Servers SHOULD implement per-gateway rate limiting on the sync endpoint.
 
 #### 4.1. Service Discovery
 
-Devices advertise using the following 16-bit Service UUIDs registered
-with the Bluetooth SIG:
+Devices advertise using the following 128-bit custom UUIDs:
 
-| UUID | Name |
-|------|------|
-| 0xFE60 | Courier Presence |
-| 0xFE61 | Courier Data Ready |
+| UUID | Short name | Purpose |
+|------|-----------|---------|
+| `c616955a-b6d2-418a-b730-52c9e8818982` | Presence | Idle advertisement — device is alive |
+| `6618bec3-cc2b-4b70-a36a-a9809677fdec` | Data Ready | Device has uplink data to send |
+
+The remainder of this document refers to these UUIDs by their short
+names (Presence, Data Ready).
 
 Devices MUST include their resource URI in the Scan Response packet
-using the Service Data AD Type (0x16) associated with UUID 0xFE60.
+using the Service Data AD Type (0x16) associated with the Presence UUID.
 The Service Data value is CBOR [RFC8949] encoded:
 
 ```cddl
@@ -164,14 +166,13 @@ to 254 bytes.
 
 #### 4.2. GATT Service
 
-Service UUID: `0000FE60-0000-1000-8000-00805F9B34FB` (Bluetooth Base
-UUID expansion of 0xFE60).
+Service UUID: `c616955a-b6d2-418a-b730-52c9e8818982` (Presence).
 
 **Characteristic: CoAP Transfer**
 
 | Property | Value |
 |----------|-------|
-| UUID | `0000FE61-0000-1000-8000-00805F9B34FB` |
+| UUID | `6618bec3-cc2b-4b70-a36a-a9809677fdec` |
 | Properties | Write, Notify |
 | Descriptors | Client Characteristic Configuration (CCCD) |
 
@@ -201,8 +202,8 @@ Devices MUST implement the following state machine:
 
 | State | Advertising | Interval | Connectable | Exit condition |
 |-------|------------|----------|-------------|----------------|
-| IDLE | UUID 0xFE60 | 2000-10000ms (REC: 2000ms) | Yes | Uplink data available |
-| ACTIVE | UUID 0xFE61 | 100-1000ms (REC: 100ms) | Yes | Gateway connects |
+| IDLE | Presence | 2000-10000ms (REC: 2000ms) | Yes | Uplink data available |
+| ACTIVE | Data Ready | 100-1000ms (REC: 100ms) | Yes | Gateway connects |
 | CONNECTED | Suspended | -- | -- | Exchange complete or timeout |
 | HOLDDOWN | None | -- | -- | 300-600s timer expires (REC: 300s) |
 
@@ -218,9 +219,8 @@ Transitions:
 
 **Gateway behavior on discovering a Courier device:**
 
-- **UUID 0xFE61 (Data Ready):** gateway MUST connect and read uplink
-  messages.
-- **UUID 0xFE60 (Presence):** gateway MUST check its local cache for
+- **Data Ready:** gateway MUST connect and read uplink messages.
+- **Presence:** gateway MUST check its local cache for
   pending downlink messages for this device.  If messages exist, the
   gateway MUST connect and deliver them.  If none exist, the gateway
   MUST NOT connect.  In either case, the gateway MUST record a sighting.
@@ -416,7 +416,7 @@ Priority semantics:
 | Priority | Meaning | Gateway behavior |
 |----------|---------|-----------------|
 | 0 (normal) | Deliver opportunistically | Deliver on next encounter |
-| 1 (high) | Deliver proactively | Connect even on presence-only advertisement (0xFE60) |
+| 1 (high) | Deliver proactively | Connect even on Presence-only advertisement |
 | 2 (urgent) | Deliver ASAP | Increase BLE scan duty cycle |
 
 #### 6.4. Delivery Semantics
@@ -579,12 +579,8 @@ for security decisions.
 
 #### 9.1. BLE Service UUIDs
 
-Request to Bluetooth SIG:
-
-| UUID | Service Name |
-|------|-------------|
-| 0xFE60 | Courier Presence |
-| 0xFE61 | Courier Data Ready |
+Courier uses 128-bit custom UUIDs (Section 4.1).  No Bluetooth SIG
+registration is required.
 
 #### 9.2. CoAP Option Number
 
