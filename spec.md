@@ -86,24 +86,26 @@ caches messages and delivers them during the next sync (Section 8).
 
 #### 3.1. Device Identifier
 
-Each device is identified by its CoAP endpoint URI, advertised in BLE
-scan response data (Section 4.1).  The endpoint URI MUST be a valid
-CoAP URI per [RFC7252] Section 6.
+Each device is identified by a CoAP resource URI, advertised in BLE
+scan response data (Section 4.1).  The resource URI MUST be a valid
+CoAP URI per [RFC7252] Section 6.  The authority component (host and
+port) identifies the server; the path component identifies the device
+within that server.
 
 Example: `coap://iot.example.com/d/a1b2c3d4`
 
-The endpoint URI is the canonical device identifier in all protocol
+The resource URI is the canonical device identifier in all protocol
 interactions: sync sighting reports, pending message targeting, and
 uplink forwarding.
 
-The server associates each endpoint URI with an OSCORE security context.
+The server associates each resource URI with an OSCORE security context.
 The OSCORE Sender ID (`kid`) in incoming messages MUST map to exactly
-one endpoint URI in the server's context store.
+one resource URI in the server's context store.
 
-Endpoint URIs MUST be stable across device reboots.  Devices MUST NOT
-change their endpoint URI without re-provisioning.
+Resource URIs MUST be stable across device reboots.  Devices MUST NOT
+change their resource URI without re-provisioning.
 
-To fit within BLE scan response size constraints (Section 4.1), endpoint
+To fit within BLE scan response size constraints (Section 4.1), resource
 URIs SHOULD be kept short.  The path component SHOULD NOT exceed
 24 bytes.
 
@@ -137,14 +139,14 @@ with the Bluetooth SIG:
 | 0xFE60 | Courier Presence |
 | 0xFE61 | Courier Data Ready |
 
-Devices MUST include endpoint information in the Scan Response packet
+Devices MUST include their resource URI in the Scan Response packet
 using the Service Data AD Type (0x16) associated with UUID 0xFE60.
 The Service Data value is CBOR [RFC8949] encoded:
 
 ```cddl
 scan-response-data = {
-  ep:    tstr,            ; CoAP endpoint URI [RFC7252] Section 6
-  ? alt: [+ tstr],        ; Alternate endpoint URIs
+  ep:    tstr,            ; CoAP resource URI [RFC7252] Section 6
+  ? alt: [+ tstr],        ; Alternate resource URIs
   ? v:   uint .default 1  ; Protocol version
 }
 ```
@@ -274,7 +276,7 @@ MUST NOT parse, modify, or generate OSCORE-protected content.
 
 When a gateway receives an uplink message and has Internet connectivity:
 
-1. Extract server address from the device's endpoint URI (Section 3.1).
+1. Extract server address from the device's resource URI (Section 3.1).
 2. Optionally add a Location-Info option (Section 7.1).
 3. Forward the CoAP message via UDP (coap://) or DTLS (coaps://).
 4. Preserve the CoAP Token to correlate the server's response.
@@ -332,7 +334,7 @@ Resource path: `/courier/sync`
 
 Content-Format: application/cbor (60)
 
-Gateways discover the server address from the endpoint URIs of sighted
+Gateways discover the server address from the resource URIs of sighted
 devices.  If a gateway has sighted devices with different server
 addresses, it MUST sync with each server independently.
 
@@ -351,7 +353,7 @@ sync-request = {
 }
 
 sighting = {
-  ep:       tstr,                 ; Device endpoint URI
+  ep:       tstr,                 ; Device resource URI
   ts:       uint,                 ; POSIX time of sighting
   ? rssi:   int,                  ; Signal strength (dBm)
   ? lat:    float32,              ; Gateway latitude (WGS84)
@@ -363,7 +365,7 @@ sighting = {
 location-method = "gnss" / "wifi" / "cell" / "manual"
 
 uplink-msg = {
-  ep:     tstr,                   ; Device endpoint URI
+  ep:     tstr,                   ; Device resource URI
   msg:    bstr,                   ; OSCORE-protected CoAP bytes
   ? lat:  float32,
   ? lon:  float32
@@ -402,7 +404,7 @@ sync-response = {
 
 pending-msg = {
   id:         tstr,               ; Server-assigned message ID
-  ep:         tstr,               ; Target device endpoint URI
+  ep:         tstr,               ; Target device resource URI
   msg:        bstr,               ; OSCORE-protected CoAP bytes
   ttl:        uint,               ; Time-to-live (seconds)
   ? priority: uint .default 0    ; 0=normal, 1=high, 2=urgent
@@ -514,7 +516,7 @@ OSCORE parameters:
 **Method 1 -- Pre-Shared Key:**
 
 Device provisioned with Master Secret at manufacturing.  Server stores
-same Master Secret associated with device endpoint URI.  OSCORE context
+same Master Secret associated with device resource URI.  OSCORE context
 derived using HKDF per [RFC8613] Section 3.2.
 
 **Method 2 -- EDHOC [RFC9528]:**
@@ -555,7 +557,7 @@ Method 2.
 
 | Attack | Result |
 |--------|--------|
-| Observe advertisements | Possible -- endpoint URI is visible |
+| Observe advertisements | Possible -- resource URI is visible |
 | Connect as fake gateway | Device sends OSCORE messages attacker cannot decrypt |
 | Forge downlink messages | Prevented -- no server OSCORE context |
 
@@ -564,11 +566,11 @@ for security decisions.
 
 #### 8.5. Privacy Considerations
 
-- **Metadata:** gateways observe endpoint URIs, message sizes, timing.
+- **Metadata:** gateways observe resource URIs, message sizes, timing.
   Mitigation: use opaque endpoint paths; pad messages.
 - **Location:** gateways report device location via sightings.  Servers
   MUST implement data minimization and retention limits.
-- **Correlation:** endpoint URIs are stable identifiers visible in BLE
+- **Correlation:** resource URIs are stable identifiers visible in BLE
   advertisements, enabling cross-gateway tracking.  Mitigation:
   rotating advertised identifiers (future work).
 
@@ -618,7 +620,7 @@ Request to add to "CoAP Option Numbers" sub-registry:
   (default 15 minutes) plus time until a gateway physically encounters
   the device.  This makes Courier unsuitable for real-time control
   applications requiring sub-second latency.
-- **Endpoint URI privacy:** the device's CoAP endpoint URI is visible
+- **Resource URI privacy:** the device's CoAP resource URI is visible
   in BLE advertisements, enabling tracking.  Rotating identifiers would
   add significant complexity to the sync and routing model.
 - **Gateway dependency:** devices cannot communicate without at least
@@ -643,7 +645,7 @@ Request to add to "CoAP Option Numbers" sub-registry:
 ## Unresolved questions
 
 - **Rotating device identifiers:** how to rotate the advertised
-  endpoint URI for privacy while maintaining the server's ability to
+  resource URI for privacy while maintaining the server's ability to
   correlate sightings and route downlink messages.
 - **Gateway authentication:** the specific mechanism for authenticating
   gateways to the server is left out of scope.  A concrete
