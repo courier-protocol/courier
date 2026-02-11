@@ -1,14 +1,12 @@
-# RFC: Courier Protocol
+# Courier Protocol
 
 **Feature Name:** courier
 
-**Type:** feature
+**Type:** protocol specification
 
 **Start Date:** 2025-11-22
 
-**Author:** Felix Schuette
-
-**Related components:** BLE firmware, gateway app, CoAP server
+**Author:** @fschuette
 
 ## Summary
 
