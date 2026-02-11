@@ -346,6 +346,20 @@ Gateways MUST implement persistent message caching.
 - Gateways SHOULD enforce per-device limits (RECOMMENDED: 10 messages
   per device) to prevent resource exhaustion.
 
+**Uplink acknowledgment:**
+
+When a gateway delivers a cached uplink message via sync, the server's
+CoAP response is returned to the device as a pending downlink message
+(Section 6.3).  This may be delivered by a different gateway than the
+one that originally received the uplink.
+
+Devices SHOULD retain unacknowledged uplink messages and retransmit
+them on subsequent gateway encounters until a CoAP response is received.
+The maximum number of pending uplink messages a device can hold is
+constrained by its available storage.  The behavior when this buffer is
+full (e.g., drop oldest, reject new messages, overwrite lowest priority)
+is implementation-defined.
+
 
 ### 6. Gateway Sync Protocol
 
