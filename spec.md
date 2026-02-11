@@ -225,6 +225,16 @@ Transitions:
   gateway MUST connect and deliver them.  If none exist, the gateway
   MUST NOT connect.  In either case, the gateway MUST record a sighting.
 
+Resolving a device's resource URI requires an active scan (SCAN_REQ /
+SCAN_RSP), which costs device battery.  Implementations MAY cache the
+mapping from BLE address to resource URI to avoid repeated active scans
+for already-known devices.  Note that devices using BLE privacy
+(Resolvable Private Addresses) rotate their address periodically
+(default 15 minutes per [BLE5.4]), which invalidates cached mappings.
+Gateways can detect this from the BLE address type field in the
+advertisement PDU: public (0x00) and random static (0x01) addresses are
+stable, while random private addresses (0x02, 0x03) are not.
+
 **Device behavior:**
 
 - Device MUST accept incoming connections while in IDLE or ACTIVE state.
