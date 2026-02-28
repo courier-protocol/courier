@@ -245,19 +245,40 @@ stable, while random private addresses (0x02, 0x03) are not.
 
 #### 4.5. Message Exchange
 
-**End-of-phase signal:** a zero-length write or notification signals
-"I have no more messages in this phase."  Since a valid CoAP message is
-at least 4 bytes (the header), an empty payload is unambiguous.
+**Uplink notification format:**
+
+A GATT notification from the device is one of:
+
+- **Empty** (0 bytes) — end-of-uplink-phase signal (unchanged).
+- **Raw CoAP notification** — first byte in 0x40–0x7F; delivered to `ep`.
+- **Addressed uplink** — first byte `0x01`, followed by a 1-byte URI length,
+  followed by the destination URI (UTF-8), followed by the OSCORE-protected CoAP bytes.
+
+```
+addressed-uplink = h'01' uri-len:uint8 uri:bstr coap-bytes:bstr
+                   ; where len(uri) == uri-len, uri-len >= 1
+```
+
+The discriminator `0x01` is unambiguous: valid CoAP headers always start in
+0x40–0x7F (version bits = `01b`), and an empty payload signals end-of-phase.
+
+Devices MUST use raw CoAP (not an addressed envelope) when the destination is
+`ep`.  Gateways MUST accept both forms in the same session.
 
 **Uplink (device to server):**
 
 1. Gateway subscribes to notifications (CCCD = 0x0001).
-2. Device sends OSCORE-protected CoAP request via Notification.
-3. Gateway forwards to server (Section 5.2) or caches (Section 5.5).
-4. If the gateway receives a server response, it writes the response
-   to the CoAP Transfer characteristic.
-5. If the device has additional messages, repeat from step 2.
-6. Device sends an empty notification (end-of-phase).
+2. Device sends uplink notification (raw CoAP or addressed envelope).
+3. Gateway resolves destination:
+   - Raw CoAP: destination is `ep`.
+   - Addressed envelope: destination is the URI embedded in the envelope;
+     gateway strips the `0x01`, `uri_len`, and URI bytes; the remaining
+     bytes are the CoAP message.
+4. Gateway forwards CoAP bytes to resolved URI (Section 5.2) or caches with
+   resolved URI as `uplink-msg.ep` (Section 5.5).
+5. If the gateway received a server response, it writes it to CoAP Transfer.
+6. Repeat from step 2 if device has additional messages.
+7. Device sends empty notification (end-of-phase).
 
 **Downlink (server to device):**
 
@@ -296,11 +317,18 @@ validated by the server upon receipt.
 Gateways MUST treat CoAP messages as opaque byte sequences.  Gateways
 MUST NOT parse, modify, or generate OSCORE-protected content.
 
+When an uplink is received as an addressed envelope (Section 4.5), the
+gateway strips the envelope header (marker byte, length byte, and URI)
+before forwarding or caching.  The remaining bytes are the
+OSCORE-protected CoAP message and remain opaque to the gateway.
+
 #### 5.2. Uplink Forwarding
 
 When a gateway receives an uplink message and has Internet connectivity:
 
-1. Extract server address from the device's resource URI (Section 3.1).
+1. Determine the forwarding URI: for raw CoAP notifications use `ep`; for
+   addressed uplink envelopes use the URI extracted from the envelope
+   (Section 4.5).  Extract the server address from that URI.
 2. Optionally add a Location-Info option (Section 7.1).
 3. Forward the CoAP message via UDP (coap://) or DTLS (coaps://).
 4. Preserve the CoAP Token to correlate the server's response.
