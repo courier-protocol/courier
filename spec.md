@@ -105,9 +105,6 @@ one resource URI in the server's context store.
 Resource URIs MUST be stable across device reboots.  Devices MUST NOT
 change their resource URI without re-provisioning.
 
-To fit within BLE scan response size constraints (Section 4.1), resource
-URIs SHOULD be kept short.  The path component SHOULD NOT exceed
-24 bytes.
 
 #### 3.2. Gateway Identifier
 
@@ -159,10 +156,8 @@ Example (CBOR diagnostic notation):
 { "ep": "coap://iot.example.com/d/a1b2c3d4", "v": 1 }
 ```
 
-Implementations MUST ensure the encoded Service Data fits within the
-available scan response payload.  Legacy (BLE 4.x) scan responses are
-limited to 31 bytes total.  Extended advertising [BLE5.4] supports up
-to 254 bytes.
+Implementations MUST use BLE 5.x extended advertising [BLE5.4], which
+supports up to 254 bytes per AD structure.  BLE 4.x is not supported.
 
 #### 4.2. GATT Service
 
