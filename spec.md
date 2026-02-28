@@ -253,7 +253,7 @@ at least 4 bytes (the header), an empty payload is unambiguous.
 
 1. Gateway subscribes to notifications (CCCD = 0x0001).
 2. Device sends OSCORE-protected CoAP request via Notification.
-3. Gateway forwards to server (Section 5.2) or caches (Section 5.4).
+3. Gateway forwards to server (Section 5.2) or caches (Section 5.5).
 4. If the gateway receives a server response, it writes the response
    to the CoAP Transfer characteristic.
 5. If the device has additional messages, repeat from step 2.
@@ -307,13 +307,40 @@ When a gateway receives an uplink message and has Internet connectivity:
 5. Wait for response with timeout (RECOMMENDED: 30 seconds).
 
 If forwarding fails or times out, the gateway MUST cache the message
-for delivery during the next sync (Section 5.4).
+for delivery during the next sync (Section 5.5).
 
 The gateway MUST support both `coap` and `coaps` URI schemes.  For
 `coaps`, the gateway establishes a DTLS session using its own
 credentials, not the device's.
 
-#### 5.3. Downlink Delivery
+#### 5.3. Uplink Response Delivery
+
+A server's response to an uplink request MAY reach the device via one of
+two paths:
+
+- **Immediate:** the forwarding gateway receives the server's CoAP
+  response during the same BLE connection and writes it to the CoAP
+  Transfer characteristic (Section 4.5 step 4).
+- **Deferred:** the gateway delivers the uplink via sync (Section 6.2),
+  and the server returns its response as a pending downlink message
+  (Section 6.3).  The delivering gateway MAY differ from the one that
+  originally received the uplink.
+
+Which path is taken depends on gateway connectivity and server
+responsiveness; neither is guaranteed for any given uplink.
+
+Devices MUST support both paths.  A device MUST NOT assume that a
+response will arrive during the BLE connection in which the uplink was
+sent.
+
+Gateways MUST support both paths.  When the server responds within
+the forwarding timeout (Section 5.2), the gateway MUST write the
+response to the device during the same connection if the device is still
+connected.  When the server does not respond in time, or the gateway
+is offline, the gateway MUST cache the uplink for sync delivery
+(Section 5.5).
+
+#### 5.4. Downlink Delivery
 
 When a gateway has a cached downlink message and connects to the target
 device:
@@ -324,9 +351,29 @@ device:
 4. Report delivery during the next sync (Section 6.2).
 5. Cache the device's response for uplink delivery during the next sync.
 
-#### 5.4. Store-and-Forward
+#### 5.5. Store-and-Forward
 
 Gateways MUST implement persistent message caching.
+
+CoAP transport timing parameters ([RFC7252] Section 4.8.2) -- including
+EXCHANGE_LIFETIME, retransmission backoff, and Message ID reuse windows
+-- apply only to the gateway-server UDP hop, not to cached messages.
+A cached message is not part of a live CoAP exchange; it is an opaque
+byte sequence held in the gateway's buffer.  When the gateway eventually
+forwards a cached uplink via UDP, the server receives the Message ID
+for the first time and processes it as a new exchange.  When the gateway
+delivers a cached uplink via sync (Section 6), the encapsulated CoAP
+message is CBOR payload inside the sync request and does not participate
+in CoAP transport-layer processing at all.  Cache validity is governed
+exclusively by the Courier TTLs defined below.
+
+Devices that retransmit an uplink on subsequent gateway encounters
+(see below) MUST send the same OSCORE-protected bytes -- that is,
+the same Partial IV and ciphertext -- so that duplicate deliveries
+by multiple gateways are rejected by the server's OSCORE replay window.
+Re-encrypting the same plaintext with a new Partial IV would produce a
+distinct OSCORE message that the server cannot distinguish from a new
+request.
 
 **Uplink cache:**
 - Messages received from devices when the gateway lacks Internet
