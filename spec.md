@@ -188,11 +188,8 @@ Devices MUST implement the following state machine:
   +------+  data available  +--------+  connection  +-----------+
   | IDLE |---------------->| ACTIVE |------------->| CONNECTED |
   +------+                 +--------+              +-----------+
-     ^                                                   |
-     |  timeout                                          |
-  +----------+               exchange complete           |
-  | HOLDDOWN |<------------------------------------------+
-  +----------+
+     ^                          ^                       |
+     +--- all uplinks ack'd ----+---- uplinks unack'd --+
 ```
 
 | State | Advertising | Interval | Connectable | Exit condition |
@@ -200,15 +197,16 @@ Devices MUST implement the following state machine:
 | IDLE | Presence | 2000-10000ms (REC: 2000ms) | Yes | Uplink data available |
 | ACTIVE | Data Ready | 100-1000ms (REC: 100ms) | Yes | Gateway connects |
 | CONNECTED | Suspended | -- | -- | Exchange complete or timeout |
-| HOLDDOWN | None | -- | -- | 300-600s timer expires (REC: 300s) |
 
 Transitions:
 
 - IDLE -> ACTIVE: uplink data becomes available.
 - ACTIVE -> CONNECTED: gateway connects.
-- CONNECTED -> HOLDDOWN: message exchange complete or timeout.
-- HOLDDOWN -> IDLE: holddown timer expires.
-- Any -> ACTIVE: new uplink data available (preempts HOLDDOWN).
+- CONNECTED -> ACTIVE: exchange complete, unacknowledged uplinks remain; device
+  resumes Data Ready advertising so other gateways may independently retrieve
+  the message (swarm delivery).
+- CONNECTED -> IDLE: exchange complete, all pending uplinks acknowledged (device
+  received a CoAP response for each pending uplink).
 
 #### 4.4. Connection Management
 
@@ -219,6 +217,14 @@ Transitions:
   pending downlink messages for this device.  If messages exist, the
   gateway MUST connect and deliver them.  If none exist, the gateway
   MUST NOT connect.  In either case, the gateway MUST record a sighting.
+
+After completing a message exchange with a device, a gateway MUST NOT
+reconnect to that device for a short window (RECOMMENDED: 60 seconds)
+unless new downlink messages have arrived for it since the last exchange.
+This prevents redundant connections from the same gateway while
+permitting other gateways to independently retrieve the same uplink for
+swarm delivery.  Gateways MUST NOT coordinate to suppress each other's
+connections; each gateway acts independently.
 
 Resolving a device's resource URI requires an active scan (SCAN_REQ /
 SCAN_RSP), which costs device battery.  Implementations MAY cache the
