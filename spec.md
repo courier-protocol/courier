@@ -55,7 +55,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
 ```
 +--------+      BLE       +----------+     CoAP/UDP     +--------+
 | Device | <-----------> | Gateway  | <--------------> | Server |
-+--------+   GATT/L2CAP  +----------+    (or DTLS)     +--------+
++--------+   GATT/L2CAP  +----------+                  +--------+
     |                                                       |
     |<------------ OSCORE (end-to-end) ------------------->|
 ```
@@ -120,8 +120,8 @@ gateway-id = tstr .size (1..64)
 ```
 
 Gateways MUST present credentials when communicating with the server.
-The authentication mechanism (e.g., DTLS client certificates, pre-shared
-tokens) is outside the scope of this document.  Servers MUST reject sync
+The authentication mechanism (e.g., pre-shared tokens, certificate-based
+mutual authentication) is outside the scope of this document.  Servers MUST reject sync
 requests from unauthenticated gateways with 4.01 (Unauthorized).
 
 Servers SHOULD implement per-gateway rate limiting on the sync endpoint.
@@ -330,16 +330,13 @@ When a gateway receives an uplink message and has Internet connectivity:
    addressed uplink envelopes use the URI extracted from the envelope
    (Section 4.5).  Extract the server address from that URI.
 2. Optionally add a Location-Info option (Section 7.1).
-3. Forward the CoAP message via UDP (coap://) or DTLS (coaps://).
+3. Forward the CoAP message via UDP.
 4. Preserve the CoAP Token to correlate the server's response.
 5. Wait for response with timeout (RECOMMENDED: 30 seconds).
 
 If forwarding fails or times out, the gateway MUST cache the message
 for delivery during the next sync (Section 5.5).
 
-The gateway MUST support both `coap` and `coaps` URI schemes.  For
-`coaps`, the gateway establishes a DTLS session using its own
-credentials, not the device's.
 
 #### 5.3. Uplink Response Delivery
 
@@ -758,7 +755,7 @@ Request to add to "CoAP Option Numbers" sub-registry:
   correlate sightings and route downlink messages.
 - **Gateway authentication:** the specific mechanism for authenticating
   gateways to the server is left out of scope.  A concrete
-  recommendation (e.g., DTLS-PSK, OAuth2 client credentials) would
+  recommendation (e.g., OAuth2 client credentials) would
   improve interoperability.
 - **Sync endpoint discovery:** `/courier/sync` is hardcoded.  Should
   gateways discover the sync path via `/.well-known/core` [RFC6690]?
