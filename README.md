@@ -1,4 +1,4 @@
-# Courier
+<h1><img src="logo.png" alt="Courier logo" width="64"> Courier</h1>
 
 Courier tunnels CoAP messages protected by OSCORE over Bluetooth Low
 Energy.  Battery-powered IoT devices without IP connectivity communicate
@@ -8,7 +8,7 @@ deliver messages when encountering devices over BLE.
 ```
 +--------+      BLE       +----------+     CoAP/UDP     +--------+
 | Device | <-----------> | Gateway  | <--------------> | Server |
-+--------+   GATT/L2CAP  +----------+    (or DTLS)     +--------+
++--------+   GATT/L2CAP  +----------+                  +--------+
     |                                                       |
     |<------------ OSCORE (end-to-end) ------------------->|
 ```
