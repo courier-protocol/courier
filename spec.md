@@ -2435,9 +2435,11 @@ the device does not move.
 The keys use the range for extensions (Section 2.4).
 
 ```cddl
-; sighting (Section 6.3)
+; additional entries of sighting (Section 6.3)
+sighting-ranging = (
   ? 16 => distance,
   ? 17 => position,
+)
 distance = [uint, uint / null]
                           ; distance and standard uncertainty in centimetres,
                           ; null if the uncertainty is unknown
@@ -2446,20 +2448,25 @@ position = [zone, int, int, ? int]
                           ; coordinate system with the name zone
 zone     = tstr .size (1..36)
 
-; sync-response (Section 6.4)
+; additional entry of sync-response (Section 6.4)
+sync-response-ranging = (
   ? 16 => [+ ranging-request],
+)
 ranging-request = {
   1 => [+ tag],           ; range a device with one of these tags
   2 => uint,              ; TTL in seconds, at most 900
   * ext-key => any,
 }
 
-; info (Section 4.2)
+; additional entry of info (Section 4.2)
+info-ranging = (
   ? 16 => true,           ; the device accepts ranging in this session
+)
 
-; ctl-down (Section 5.6)
+; additional entry of ctl-down (Section 5.6)
+ctl-down-ranging = (
   ? 16 => uint,           ; least time in seconds between two sessions in
-                          ; which the device accepts ranging, 0 = never
+)                         ; which the device accepts ranging, 0 = never
 ```
 
 #### C.3. RSSI

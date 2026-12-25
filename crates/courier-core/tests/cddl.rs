@@ -49,6 +49,9 @@ const MAP_RULES: &[&str] = &[
     "fw-status",
 ];
 
+/// Maps of optional profiles that no crate implements yet (Appendix C).
+const NOT_IMPLEMENTED: &[&str] = &["ranging-request"];
+
 fn name(s: &str) -> ServerName {
     ServerName::new(s).unwrap()
 }
@@ -411,6 +414,7 @@ fn the_tests_cover_every_map_of_the_specification() {
         .lines()
         .filter(|l| !l.starts_with(' ') && l.contains("= {"))
         .map(|l| l.split('=').next().unwrap().trim())
+        .filter(|r| !NOT_IMPLEMENTED.contains(r))
         .collect();
     assert_eq!(in_spec, MAP_RULES.iter().copied().collect());
     // `sighting`, `uplink` and `downlink` occur inside the sync messages.

@@ -3121,9 +3121,11 @@ in space. A gateway that moves can take the place of several gateways if
 the device does not move.</p>
 <h4 id="h-c-2-new-map-keys">C.2. New map keys</h4>
 <p>The keys use the range for extensions (Section <a href="#s-2-4">2.4</a>).</p>
-<pre><code class="language-cddl">; sighting (Section 6.3)
+<pre><code class="language-cddl">; additional entries of sighting (Section 6.3)
+sighting-ranging = (
   ? 16 =&gt; distance,
   ? 17 =&gt; position,
+)
 distance = [uint, uint / null]
                           ; distance and standard uncertainty in centimetres,
                           ; null if the uncertainty is unknown
@@ -3132,20 +3134,25 @@ position = [zone, int, int, ? int]
                           ; coordinate system with the name zone
 zone     = tstr .size (1..36)
 
-; sync-response (Section 6.4)
+; additional entry of sync-response (Section 6.4)
+sync-response-ranging = (
   ? 16 =&gt; [+ ranging-request],
+)
 ranging-request = {
   1 =&gt; [+ tag],           ; range a device with one of these tags
   2 =&gt; uint,              ; TTL in seconds, at most 900
   * ext-key =&gt; any,
 }
 
-; info (Section 4.2)
+; additional entry of info (Section 4.2)
+info-ranging = (
   ? 16 =&gt; true,           ; the device accepts ranging in this session
+)
 
-; ctl-down (Section 5.6)
+; additional entry of ctl-down (Section 5.6)
+ctl-down-ranging = (
   ? 16 =&gt; uint,           ; least time in seconds between two sessions in
-                          ; which the device accepts ranging, 0 = never
+)                         ; which the device accepts ranging, 0 = never
 </code></pre>
 <h4 id="h-c-3-rssi">C.3. RSSI</h4>
 <p>The value of key 3 <b class="k">SHOULD</b> be the median of the RSSI of the

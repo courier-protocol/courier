@@ -945,3 +945,25 @@ must support Bluetooth 6.0.
 
 Proposal: Build the profile with two nRF54L15 boards first. Then test a
 phone with Channel Sounding as the gateway.
+
+### R-16 Phones cannot find Profile L in the background (P1)
+
+Location: §4.1.
+
+A phone must find a device while its gateway app is in the background.
+Profile S permits this, but its 16-bit UUID is not assigned. Profile L has
+no list of service UUIDs, and iOS filters by this list in the background.
+
+An advertisement of 31 bytes has no space for the 128-bit UUID list and
+for the payload. Reports of developers say that iOS does not request scan
+response data in the background. A payload in the scan response is
+therefore not sufficient alone.
+
+Proposal: Put the 128-bit UUID list into the advertisement, and the
+payload of Profile S (13 bytes) into the scan response. Use two UUIDs, one
+for a device with a QUEUED uplink and one for a device without, so that
+the UUID alone tells a phone if a connection is useful. A gateway that
+receives no payload reads the entries from the info message after the
+connection. Measure this on an iPhone before the change: discovery in the
+background, scan response data, and a new discovery event after a change
+of the address and of the UUID.
