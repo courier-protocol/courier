@@ -1,0 +1,6 @@
+# Zephyr module description. The module root is the root of this repository.
+# Add the repository to a west manifest, or pass -DZEPHYR_EXTRA_MODULES=<path to the repository>.
+name: courier
+build:
+  cmake: zephyr
+  kconfig: zephyr/Kconfig

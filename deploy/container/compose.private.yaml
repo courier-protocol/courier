@@ -1,0 +1,11 @@
+# Addition for a server in the own network, for example an own Dovecave:
+#
+#   docker compose -f compose.yaml -f compose.private.yaml up -d
+#
+# ca.pem: the certificates of the own authority. They replace the public authorities, so the
+# gateway connects to servers of this authority only.
+services:
+  gateway:
+    command: [--allow-private, --ca, /etc/courier/ca.pem]
+    volumes:
+      - { type: bind, source: ./ca.pem, target: /etc/courier/ca.pem, read_only: true, bind: { create_host_path: false } }

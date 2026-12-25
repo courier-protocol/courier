@@ -1,0 +1,40 @@
+[package]
+name = "courier-security"
+description = "Courier security layer: EDHOC (lakers) and OSCORE (libOSCORE) with the key schedule of the Courier specification"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Context sets and response cache of the server.
+alloc = ["courier-core/alloc"]
+std = ["alloc", "courier-core/std"]
+
+[dependencies]
+courier-core.workspace = true
+lakers.workspace = true
+lakers-shared.workspace = true
+lakers-crypto-rustcrypto.workspace = true
+liboscore.workspace = true
+liboscore-msgbackend.workspace = true
+coap-message.workspace = true
+coap-message-implementations.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+zeroize.workspace = true
+heapless.workspace = true
+rand_core.workspace = true
+p256.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+ccm.workspace = true
+aes.workspace = true
+rand_core = { workspace = true, features = ["getrandom"] }
+
+[lints]
+workspace = true

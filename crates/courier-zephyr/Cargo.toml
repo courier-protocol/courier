@@ -1,0 +1,56 @@
+[package]
+name = "courier-zephyr"
+description = "C interface of the Courier device stack for Zephyr applications (no_std, no heap)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The Zephyr module builds this crate as a static library:
+#   cargo rustc -p courier-zephyr --crate-type staticlib --features panic-handler ...
+# (zephyr/CMakeLists.txt). The workspace builds it as an rlib and runs its tests on the host.
+
+[features]
+default = []
+# OPTIONAL parts of the specification.
+blob = ["courier-device/blob"]
+fw-update = ["blob", "courier-device/fw-update", "courier-core/fw-update", "dep:courier-suit", "dep:aes", "dep:ctr", "dep:sha2"]
+# Panic handler for the firmware. A panic calls `courier_port_fatal`, which resets the device.
+# Only the static library enables it. A host build has the handler of `std`.
+panic-handler = []
+
+[dependencies]
+courier-core.workspace = true
+courier-device.workspace = true
+courier-security.workspace = true
+courier-suit = { workspace = true, optional = true }
+rand_core.workspace = true
+heapless.workspace = true
+zeroize.workspace = true
+# Decryption and digest of a firmware image. Both crates are in the image already, for OSCORE.
+aes = { workspace = true, optional = true }
+ctr = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+
+[dev-dependencies]
+courier-core = { workspace = true, features = ["std"] }
+hex.workspace = true
+# Encrypted test images.
+courier-suit = { workspace = true, features = ["author"] }
+# Only for examples/peer.rs, the gateway and server of the end-to-end tests.
+courier-security = { workspace = true, features = ["std"] }
+courier-gateway = { workspace = true, features = ["blob"] }
+courier-server = { workspace = true, features = ["fw-update"] }
+p256 = { workspace = true, features = ["ecdsa"] }
+rand_core = { workspace = true, features = ["getrandom"] }
+
+# This is the only crate of the project with `unsafe` code. The lint is `deny` and not `forbid`,
+# so that the modules `port`, `instance` and `api` can allow it. Every `unsafe` block needs a
+# `SAFETY:` comment; clippy enforces that.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "warn"

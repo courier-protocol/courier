@@ -1,0 +1,42 @@
+[package]
+name = "courier-device"
+description = "Courier device logic: sessions, uplink queue, bindings, handshake and contexts (no_std, no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# OPTIONAL parts of the specification.
+blob = []
+fw-update = ["blob", "courier-core/fw-update"]
+# Function `fw_verify_suit`: the SUIT manifest processor of `courier-suit`.
+suit = ["fw-update", "dep:courier-suit"]
+
+[dependencies]
+courier-core.workspace = true
+courier-security.workspace = true
+courier-suit = { workspace = true, optional = true }
+heapless.workspace = true
+rand_core.workspace = true
+minicbor.workspace = true
+zeroize.workspace = true
+subtle.workspace = true
+
+[dev-dependencies]
+# Builds and signs envelopes for the tests of the firmware update.
+courier-suit = { workspace = true, features = ["author"] }
+p256 = { workspace = true, features = ["ecdsa"] }
+aes.workspace = true
+ctr.workspace = true
+hex.workspace = true
+rand_core = { workspace = true, features = ["getrandom"] }
+rand_chacha.workspace = true
+courier-core = { workspace = true, features = ["std"] }
+# The server side of the security layer, for the test server.
+courier-security = { workspace = true, features = ["alloc"] }
+
+[lints]
+workspace = true

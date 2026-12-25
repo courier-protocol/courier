@@ -1,0 +1,23 @@
+# The gateway for a server in the own network. Before the first use:
+#   1. Copy the certificates of the own authority to ca.pem in this directory.
+#   2. Write the address of the server into networkpolicy.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: courier-gateway
+resources: [../base]
+configMapGenerator:
+  - name: courier-gateway-ca
+    files: [ca.pem]
+patches:
+  - path: networkpolicy.yaml
+  - target: { kind: DaemonSet, name: courier-gateway }
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args
+        value: [--allow-private, --ca, /etc/courier/ca.pem]
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: { name: ca, mountPath: /etc/courier, readOnly: true }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value: { name: ca, configMap: { name: courier-gateway-ca } }

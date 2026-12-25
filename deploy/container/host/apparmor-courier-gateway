@@ -1,0 +1,36 @@
+# AppArmor profile of the gateway container. Path on the host: /etc/apparmor.d/courier-gateway
+#
+# On a host whose bus asks AppArmor (Ubuntu), the default profile of the container engine refuses
+# every message of a container to the bus. This profile permits BlueZ and the network, and no write
+# access to a file.
+#include <tunables/global>
+
+profile courier-gateway flags=(attach_disconnected,mediate_deleted) {
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  # List of the own addresses, name resolution.
+  network netlink raw,
+  unix (create, connect, getattr, getopt, setopt, send, receive, shutdown) type=stream,
+
+  /courier-gateway mrix,
+  /etc/** r,
+  /dev/null rw,
+  /dev/{zero,random,urandom} r,
+  @{PROC}/@{pid}/** r,
+  @{PROC}/sys/** r,
+  @{PROC}/{cpuinfo,meminfo,stat} r,
+  /sys/fs/cgroup/** r,
+  /sys/kernel/mm/transparent_hugepage/hpage_pmd_size r,
+  /sys/devices/system/cpu/** r,
+  /{,var/}run/dbus/system_bus_socket rw,
+
+  signal (receive),
+
+  dbus (send) bus=system path=/org/freedesktop/DBus interface=org.freedesktop.DBus,
+  dbus (send) bus=system peer=(name=org.bluez),
+  dbus (send) bus=system path=/org/bluez{,/**},
+  # Answers and signals.
+  dbus (receive) bus=system,
+}

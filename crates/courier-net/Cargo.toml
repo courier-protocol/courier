@@ -1,0 +1,37 @@
+[package]
+name = "courier-net"
+description = "Courier network adapters: HTTPS client for gateways and HTTPS front end for servers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["client", "server"]
+# Gateway side: implements courier_gateway::Transport with HTTPS (Section 6).
+client = ["dep:courier-gateway", "dep:reqwest", "dep:if-addrs"]
+# Server side: serves /.well-known/courier for courier_server::Server.
+server = ["dep:courier-server", "dep:axum", "dep:axum-server", "dep:rustls", "dep:rand_core"]
+
+[dependencies]
+courier-core = { workspace = true, features = ["std"] }
+courier-gateway = { workspace = true, optional = true }
+courier-server = { workspace = true, optional = true, features = ["blob"] }
+reqwest = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+axum-server = { workspace = true, optional = true }
+if-addrs = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rand_core = { workspace = true, optional = true }
+tokio.workspace = true
+log.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+rand_core = { workspace = true, features = ["getrandom"] }
+courier-security = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

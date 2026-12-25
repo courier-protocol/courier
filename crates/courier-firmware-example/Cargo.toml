@@ -1,0 +1,20 @@
+[package]
+name = "courier-firmware-example"
+description = "Example firmware: the main loop of a Courier device on a Cortex-M4F"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[target.'cfg(target_os = "none")'.dependencies]
+courier-core.workspace = true
+courier-device.workspace = true
+rand_core.workspace = true
+cortex-m-rt.workspace = true
+panic-halt.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: courier-gateway
+  labels: { app.kubernetes.io/name: courier-gateway }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: courier-gateway }
+  # Never two gateways at one adapter.
+  updateStrategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 1, maxSurge: 0 } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: courier-gateway }
+    spec:
+      # kubectl label node NODE courier-gateway/bluetooth=true
+      # Only nodes on which deploy/container/host/prepare.sh ran without a line "MISSING".
+      nodeSelector:
+        kubernetes.io/os: linux
+        courier-gateway/bluetooth: "true"
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        # The number of the user `courier-gateway` on the node. The bus reads it from the socket.
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+        # Remove this line on nodes without AppArmor.
+        appArmorProfile: { type: Localhost, localhostProfile: courier-gateway }
+      containers:
+        - name: gateway
+          image: courier-gateway
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: dbus, mountPath: /run/dbus, readOnly: true }
+          # No probe: the program has no health address. It ends if it loses BlueZ or the adapter,
+          # and the kubelet starts it again.
+      volumes:
+        # The directory, not the socket: a new start of the bus makes a new socket.
+        - name: dbus
+          hostPath: { path: /run/dbus, type: Directory }

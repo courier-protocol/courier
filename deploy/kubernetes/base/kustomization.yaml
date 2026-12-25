@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: courier-gateway
+resources: [namespace.yaml, gateway.yaml, networkpolicy.yaml]
+# Set the name in your registry, and a digest in place of the tag:
+#   kustomize edit set image courier-gateway=registry.example.org/courier-gateway@sha256:...
+images:
+  - name: courier-gateway
+    newName: courier-gateway
+    newTag: dev

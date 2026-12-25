@@ -1,0 +1,32 @@
+[package]
+name = "courier-seal"
+description = "Content seal between a device and the cloud of its maker: HPKE (RFC 9180) in authenticated mode (no_std, no heap)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+std = []
+# Command line tool for keys and for messages.
+tool = ["std", "dep:hex", "rand_core/getrandom"]
+
+[[bin]]
+name = "courier-seal-tool"
+required-features = ["tool"]
+
+[dependencies]
+hpke.workspace = true
+rand_core.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+hex = { workspace = true, optional = true }
+
+[dev-dependencies]
+hex.workspace = true
+rand_chacha.workspace = true
+
+[lints]
+workspace = true

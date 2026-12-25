@@ -1,0 +1,29 @@
+[package]
+name = "courier-sim"
+description = "Courier simulator: device, gateway and server state machines on simulated time, BLE and network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The simulator holds a deterministic random number generator and in-memory storage. The
+# device, gateway, server, network, BLE and firmware crates do not depend on it, so these parts
+# cannot reach their builds. Only `courier-demo` depends on it: its virtual device uses
+# `MemStorage` and the random numbers of the operating system, not the deterministic generator.
+[dependencies]
+courier-core = { workspace = true, features = ["std"] }
+courier-security = { workspace = true, features = ["std"] }
+courier-device = { workspace = true, features = ["fw-update"] }
+courier-gateway = { workspace = true, features = ["blob"] }
+courier-server = { workspace = true, features = ["fw-update"] }
+rand_core.workspace = true
+rand_chacha.workspace = true
+heapless.workspace = true
+# Signature and encryption of the simulated firmware.
+p256 = { workspace = true, features = ["ecdsa"] }
+aes.workspace = true
+ctr.workspace = true
+
+[lints]
+workspace = true

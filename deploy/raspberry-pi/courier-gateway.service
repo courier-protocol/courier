@@ -1,0 +1,66 @@
+# Courier demo gateway. Experimental, no cryptographic review.
+#
+# The gateway holds no keys and opens no port. It speaks to BlueZ over D-Bus and to the servers
+# with HTTPS. Written for systemd 247 (Debian 11) and later.
+
+[Unit]
+Description=Courier BLE gateway
+Wants=network-online.target
+After=network-online.target bluetooth.service
+# The gateway stops and starts together with bluetoothd.
+Requires=bluetooth.service
+PartOf=bluetooth.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# Options for a test server: see README.md in this directory.
+EnvironmentFile=-/etc/default/courier-gateway
+ExecStart=/usr/local/bin/courier-gateway $COURIER_GATEWAY_OPTIONS
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+
+# The D-Bus policy of BlueZ in Debian admits the group bluetooth.
+User=courier-gateway
+Group=courier-gateway
+SupplementaryGroups=bluetooth
+UMask=0077
+
+# No rights, no write access, no view of other processes.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+# AF_UNIX: D-Bus. AF_NETLINK: list of the own addresses, name resolution. The gateway does not
+# listen; systemd 249 and later also refuse a bind to a port, older versions ignore the line.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SocketBindDeny=any
+
+MemoryMax=128M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target bluetooth.service

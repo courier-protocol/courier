@@ -1,0 +1,58 @@
+[package]
+name = "courier-suit"
+description = "SUIT manifest processor for the Courier firmware update profile (no_std, no heap, no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+std = ["courier-core/std"]
+# Builds and signs envelopes, for author tools and tests. Never enabled in a device build.
+author = [
+    "std",
+    "minicbor/std",
+    "p256/pem",
+    "p256/pkcs8",
+    "dep:aes",
+    "dep:ctr",
+    "dep:hex",
+    "dep:rand_core",
+    "rand_core/getrandom",
+]
+
+[[bin]]
+name = "courier-suit-tool"
+required-features = ["author"]
+
+[dependencies]
+courier-core = { workspace = true, features = ["fw-update"] }
+minicbor.workspace = true
+p256 = { workspace = true, features = ["ecdsa"] }
+sha2.workspace = true
+subtle.workspace = true
+# Only with the feature `author`.
+aes = { workspace = true, optional = true }
+ctr = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+rand_core = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Enables the feature `author` for the tests of this crate.
+courier-suit = { path = ".", features = ["author"] }
+hex.workspace = true
+rand_chacha.workspace = true
+rand_core.workspace = true
+
+[[test]]
+name = "vectors"
+required-features = ["author"]
+
+[[test]]
+name = "tool"
+required-features = ["author"]
+
+[lints]
+workspace = true

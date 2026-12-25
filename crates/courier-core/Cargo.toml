@@ -1,0 +1,32 @@
+[package]
+name = "courier-core"
+description = "Courier protocol: byte layouts, CBOR messages, identifiers and constants (no_std, no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Gateway and server messages (consent, sync) and owned buffers.
+alloc = ["minicbor/alloc"]
+std = ["alloc"]
+# Messages of the OPTIONAL firmware update profile (Appendix A). No SUIT processing.
+fw-update = []
+
+[dependencies]
+sha2.workspace = true
+hmac.workspace = true
+heapless.workspace = true
+minicbor.workspace = true
+rand_core.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+cddl-cat.workspace = true
+# Tests always run with all optional messages.
+courier-core = { path = ".", features = ["alloc", "fw-update"] }
+
+[lints]
+workspace = true

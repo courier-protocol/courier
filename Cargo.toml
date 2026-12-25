@@ -1,0 +1,133 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/courier-core",
+    "crates/courier-security",
+    "crates/courier-device",
+    "crates/courier-gateway",
+    "crates/courier-server",
+    "crates/courier-sim",
+    "crates/courier-ble",
+    "crates/courier-net",
+    "crates/courier-demo",
+    "crates/courier-firmware-example",
+    "crates/courier-suit",
+    "crates/courier-seal",
+    "crates/courier-zephyr",
+]
+# The adapters pull in large platform dependencies. Build them with `-p` or `--workspace`.
+default-members = [
+    "crates/courier-core",
+    "crates/courier-security",
+    "crates/courier-device",
+    "crates/courier-gateway",
+    "crates/courier-server",
+    "crates/courier-sim",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# All dependencies of all crates are declared here. A crate adds a line
+# `name.workspace = true` to its own Cargo.toml; the root file needs no change.
+[workspace.dependencies]
+courier-core = { path = "crates/courier-core", default-features = false }
+courier-security = { path = "crates/courier-security", default-features = false }
+courier-device = { path = "crates/courier-device", default-features = false }
+courier-gateway = { path = "crates/courier-gateway" }
+courier-server = { path = "crates/courier-server" }
+courier-sim = { path = "crates/courier-sim" }
+courier-ble = { path = "crates/courier-ble" }
+courier-net = { path = "crates/courier-net", default-features = false }
+courier-suit = { path = "crates/courier-suit", default-features = false }
+courier-seal = { path = "crates/courier-seal", default-features = false }
+
+# no_std, used on the device
+sha2 = { version = "0.10", default-features = false }
+hmac = { version = "0.12", default-features = false }
+hkdf = { version = "0.12", default-features = false }
+subtle = { version = "2.6", default-features = false }
+zeroize = { version = "1.8", default-features = false }
+heapless = "0.9"
+minicbor = { version = "2.3", default-features = false }
+rand_core = { version = "0.6.4", default-features = false }
+p256 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdh"] }
+
+# Content seal (RFC 9180). Releases before 0.14 need a heap through the default features of
+# `aes-gcm`. This release brings a second release of `p256` into the tree.
+hpke = { version = "0.15.3", default-features = false, features = ["aes", "nistp", "hkdfsha2"] }
+
+# EDHOC (RFC 9528). Pinned: courier-security uses the low-level functions of this release.
+lakers = { version = "=0.8.0", default-features = false }
+# The buffer features are a safety requirement, not a tuning choice: with the default sizes
+# lakers 0.8.0 panics on some messages of an unauthenticated peer (see ARCHITECTURE.md).
+lakers-shared = { version = "=0.8.0", features = [
+    "max_message_size_len_256",
+    "max_kdf_content_len_1024",
+    "max_buffer_len_512",
+    "max_connid_encoded_len_24",
+] }
+lakers-crypto-rustcrypto = "=0.8.0"
+
+# OSCORE (RFC 8613). C library with Rust back ends; needs a C compiler for the target.
+liboscore = "0.2.7"
+liboscore-msgbackend = "0.2.7"
+coap-message = "0.3.7"
+coap-message-implementations = "0.1.11"
+
+# std side
+thiserror = "2"
+log = "0.4"
+rand_chacha = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
+axum = "0.8"
+axum-server = { version = "0.9", features = ["tls-rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+# Prefixes of the own interfaces for the address filter (Section 6.1).
+if-addrs = "0.16"
+# Certificates of a private CA for the demo and the tests.
+rcgen = "0.14"
+
+# Start code of the example firmware
+cortex-m-rt = "0.7.7"
+panic-halt = "1"
+btleplug = "0.13"
+# Linux: the ATT_MTU from BlueZ releases before 5.62. btleplug uses the same crate.
+dbus = "0.9"
+uuid = "1"
+futures = "0.3"
+
+# tests
+hex = "0.4"
+# Checks CBOR against the CDDL of spec.md. The crate `cddl` 0.10.7 is not suitable: it rejects
+# valid maps that use `* ext-key => any`.
+cddl-cat = { version = "0.7.1", default-features = false, features = ["ciborium"] }
+
+ccm = "0.5"
+aes = "0.8"
+# Image encryption (A128CTR) of the simulated firmware update.
+ctr = "0.9"
+
+# lakers-shared 0.8.0 has integer arithmetic in its CBOR decoder that overflows on input of an
+# unauthenticated peer (decoder of plaintext_2). With overflow checks the device panics; without
+# them the value wraps and the decoder returns an error or a slice that fails the later checks.
+# Release builds have no overflow checks by default. These entries give debug and test builds
+# the same behaviour and keep it if a profile enables the checks. See ARCHITECTURE.md,
+# "Defects found in dependencies". A firmware workspace that uses these crates needs the same
+# entries.
+[profile.dev.package.lakers-shared]
+overflow-checks = false
+[profile.release.package.lakers-shared]
+overflow-checks = false
+
+# The cryptography is slow without optimization. The tests run many handshakes.
+[profile.dev.package."*"]
+opt-level = 2

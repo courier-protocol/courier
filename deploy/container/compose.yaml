@@ -1,0 +1,30 @@
+# The gateway on one machine with a Bluetooth adapter. Prepare the host first: README.md.
+#
+#   COURIER_GATEWAY_IMAGE=courier-gateway:dev-amd64 docker compose up -d
+#
+# No privileged container, no capability, no host network, no device file. The gateway speaks to
+# BlueZ of the host over the socket of the system bus. It opens no port and stores nothing.
+name: courier-gateway
+
+services:
+  gateway:
+    image: ${COURIER_GATEWAY_IMAGE:?set COURIER_GATEWAY_IMAGE}
+    # The number of the user `courier-gateway` on the host.
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Remove this line on a host without AppArmor.
+      - apparmor=courier-gateway
+    mem_limit: 128m
+    pids_limit: 64
+    # The program ends if BlueZ stops or the adapter is lost, and starts again.
+    restart: unless-stopped
+    stop_grace_period: 10s
+    volumes:
+      # The directory, not the socket: a new start of the bus makes a new socket.
+      - /run/dbus:/run/dbus:ro
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }

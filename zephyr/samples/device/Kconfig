@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+source "Kconfig.zephyr"
+
+config SAMPLE_BOOTLOADER_LOCKS_DEBUG_PORT
+	bool "MCUboot of this build locks the debug port"
+	help
+	  Set by sysbuild.cmake with SB_CONFIG_SAMPLE_PRODUCTION=y, and by
+	  nothing else. The device image refuses to build with a debug port lock
+	  if MCUboot does not have the lock too.
+
+if COURIER_FW_UPDATE
+
+config SAMPLE_AUTHOR_KEY
+	string "Public P-256 key of the firmware author, 130 hex digits"
+	help
+	  Output of "courier-suit-tool public --key FILE". Without a key the
+	  device rejects every update. The key is part of the image, so
+	  MCUboot protects it.
+
+config SAMPLE_AUTHOR_KEY_2
+	string "Second author key, for a change of the key"
+
+config SAMPLE_VENDOR_ID
+	string "Vendor identifier, a UUID in 32 hex digits"
+	default "0e4c8a7ab1d24f0d9f3de9c1a5b76210"
+	help
+	  The default is an example value. A product uses its own.
+
+config SAMPLE_CLASS_ID
+	string "Class identifier, a UUID in 32 hex digits"
+	default "5d1f3b2c6a7848e2a0b94c1d8e7f6031"
+	help
+	  The default is an example value. One identifier per hardware variant.
+
+config SAMPLE_FW_SEQUENCE
+	int "SUIT sequence number of this image"
+	default 0
+	help
+	  The device rejects offers with this number or a lower one. 0 records
+	  nothing.
+
+endif # COURIER_FW_UPDATE

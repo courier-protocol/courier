@@ -1,0 +1,31 @@
+[package]
+name = "courier-server"
+description = "Courier server logic: EDHOC responder, contexts, EID window, response cache, downlink distribution (no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# OPTIONAL parts of the specification.
+blob = []
+fw-update = ["blob", "courier-core/fw-update"]
+
+[dependencies]
+courier-core = { workspace = true, features = ["std"] }
+courier-security = { workspace = true, features = ["std"] }
+heapless.workspace = true
+rand_core.workspace = true
+thiserror.workspace = true
+log.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+hex.workspace = true
+rand_chacha.workspace = true
+rand_core = { workspace = true, features = ["getrandom"] }
+
+[lints]
+workspace = true

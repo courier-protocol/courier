@@ -1,0 +1,170 @@
+# Courier device stack for Zephyr. See docs/zephyr.md.
+# SPDX-License-Identifier: Apache-2.0
+
+config COURIER_CUSTOM_RADIO
+	bool "The application implements the radio functions courier_port_ble_*"
+	help
+	  The module then does not build its Bluetooth port. For tests without a
+	  Bluetooth host. A product leaves this off.
+
+menuconfig COURIER
+	bool "Courier device stack (experimental, no cryptographic review)"
+	depends on (BT && BT_PERIPHERAL) || COURIER_CUSTOM_RADIO
+	select CRC
+	select FLASH
+	select FLASH_MAP
+	select FLASH_PAGE_LAYOUT
+	select NVS
+	select REBOOT
+	imply HW_STACK_PROTECTION
+	help
+	  Device side of the Courier protocol: store-and-forward messaging over
+	  Bluetooth LE gateways with EDHOC and OSCORE end to end.
+
+	  The stack is written in Rust and linked as a static library. The build
+	  needs cargo, a Rust toolchain with the target of the board, and
+	  libclang (for bindgen).
+
+	  Experimental. The protocol and this implementation have no
+	  cryptographic review.
+
+if COURIER
+
+config COURIER_THREAD_STACK_SIZE
+	int "Stack size of the Courier thread in bytes"
+	default 32768 if COURIER_FW_UPDATE
+	default 28672
+	help
+	  The thread runs the state machine, EDHOC and OSCORE. Largest measured
+	  use on a Cortex-M33 in QEMU: 23288 bytes, and 25572 bytes with
+	  COURIER_FW_UPDATE (tests/stack). The peak is the restore of the state
+	  at the start and the handshake. The callbacks of the application use
+	  the same stack. Measure again after a change of the toolchain, of the
+	  optimization or of the callbacks.
+
+config COURIER_THREAD_PRIORITY
+	int "Priority of the Courier thread"
+	default 7
+	help
+	  A preemptible priority. The thread writes to flash and computes
+	  P-256 operations of several hundred milliseconds.
+
+config COURIER_EVENT_QUEUE_SIZE
+	int "Events between the Bluetooth host and the Courier thread"
+	default 12
+	range 4 64
+	help
+	  One entry holds one attribute value. If the queue is full, the port
+	  ends the connection. The session rules of the protocol then repeat the
+	  messages.
+
+config COURIER_ATT_VALUE_MAX
+	int "Largest attribute value in bytes"
+	default 244
+	range 20 509
+	help
+	  ATT_MTU - 3. Must not be below BT_L2CAP_TX_MTU - 3.
+
+config COURIER_PROFILE_S
+	bool "Advertise with Profile S (placeholder UUID, not assigned)"
+	help
+	  Profile S needs a 16-bit UUID of the Bluetooth SIG. The value is not
+	  assigned (spec.md, Section 10). Leave this off.
+
+config COURIER_BLOB
+	bool "Blob transfer (spec.md, Section 7)"
+
+config COURIER_FW_UPDATE
+	bool "Firmware update with SUIT manifests (spec.md, Appendix A)"
+	select COURIER_BLOB
+	select STREAM_FLASH
+	select IMG_MANAGER
+	help
+	  The stack verifies the SUIT manifest before it loads the image into the
+	  secondary slot of MCUboot. MCUboot verifies the installed image again.
+	  The devicetree needs slot0_partition and slot1_partition in a memory
+	  without an erase before a write, for example RRAM. With another memory
+	  the device rejects every offer.
+
+config COURIER_FW_IMAGE_IN_SECOND_SECTOR
+	bool "The new image starts in the second sector of its slot"
+	default y if MCUBOOT_BOOTLOADER_MODE_SWAP_USING_OFFSET
+	depends on COURIER_FW_UPDATE
+	help
+	  MCUboot expects this layout with "swap using offset". Set the option by
+	  hand only if the image does not know the mode of its bootloader, as on
+	  native_sim.
+
+config COURIER_FW_TRIAL_TIMEOUT_S
+	int "Seconds for the local test of a new image"
+	default 300
+	range 10 86400
+	depends on COURIER_FW_UPDATE
+	help
+	  A new image that does not report the result of its test in this time is
+	  reverted. The Courier thread counts the time from courier_start(). A
+	  timer that starts before main() resets the device 30 s after this time,
+	  also if courier_start() never ran. MCUboot restores the previous image
+	  at that reset.
+
+config COURIER_FW_TRIAL_WATCHDOG
+	bool "Hardware watchdog during the trial of a new image"
+	depends on COURIER_FW_UPDATE
+	depends on $(dt_alias_enabled,watchdog0)
+	default y if SOC_FAMILY_NORDIC_NRF
+	select WATCHDOG
+	help
+	  Starts the watchdog of the devicetree alias watchdog0 before main() if
+	  the image runs for a trial. It resets the device 60 s after
+	  COURIER_FW_TRIAL_TIMEOUT_S, also if the kernel hangs. The stack stops
+	  the watchdog after the confirmation, or feeds it if it cannot stop.
+	  A confirmed image does not start it. Disable this option if the
+	  application uses this watchdog itself. Not tested on hardware.
+
+config COURIER_SHELL
+	bool "Shell commands for provisioning and status"
+	depends on SHELL
+	default y if SHELL
+
+config COURIER_RUST_FEATURES
+	string
+	default "fw-update" if COURIER_FW_UPDATE
+	default "blob" if COURIER_BLOB
+	default ""
+
+choice COURIER_RUST_OPT
+	prompt "Optimization of the Rust library"
+	default COURIER_RUST_OPT_SIZE if SIZE_OPTIMIZATIONS
+	default COURIER_RUST_OPT_SPEED
+
+config COURIER_RUST_OPT_SPEED
+	bool "Speed (opt-level 3)"
+
+config COURIER_RUST_OPT_SIZE
+	bool "Size (opt-level s)"
+
+endchoice
+
+config COURIER_RESET_ON_FATAL_ERROR
+	bool "Reset the device after a fatal error of the kernel"
+	default y
+	help
+	  Defines k_sys_fatal_error_handler: it flushes the log and resets the
+	  device. The default handler of Zephyr halts. A device that halts
+	  stays silent until somebody removes the power. Disable this option if
+	  the application defines its own handler. That handler must reset.
+
+	  A panic of the Rust library always resets, with or without this option.
+
+config COURIER_INSECURE_TEST_RNG
+	bool "INSECURE: predictable random numbers for repeatable tests"
+	depends on ARCH_POSIX || SOC_SERIES_MPS2
+	help
+	  Uses the test generator of Zephyr: seeded on native_sim, a counter on
+	  the QEMU board. All keys are predictable. Only for tests.
+
+module = COURIER
+module-str = courier
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # COURIER
