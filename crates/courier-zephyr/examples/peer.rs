@@ -3,7 +3,7 @@
 //! start.
 //!
 //! The program has no radio. A test script connects it to one: the scripts below
-//! `zephyr/scripts/radio` use a virtual Bluetooth controller or the serial line of QEMU.
+//! `tests/stack` of the repository courier-zephyr use the serial line of QEMU.
 //!
 //! Lines on stdin, binary values in hex:
 //!

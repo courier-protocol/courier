@@ -1,9 +1,9 @@
 //! Port functions: what the platform provides to the stack.
 //!
 //! The Zephyr module implements each `courier_port_*` function in C
-//! (`zephyr/src/port_*.c`). The declarations here and in
-//! `zephyr/include/courier/courier_rs.h` must stay equal. The module `abi` and
-//! `zephyr/src/abi_check.c` hold the sizes and offsets of the shared structures as numbers. Each
+//! (`src/port_*.c` of the repository courier-zephyr). The declarations here and in
+//! `include/courier/courier_rs.h` must stay equal. The module `abi` and
+//! `src/abi_check.c` hold the sizes and offsets of the shared structures as numbers. Each
 //! side fails to build if it differs from them.
 //!
 //! Requirements for an implementation:

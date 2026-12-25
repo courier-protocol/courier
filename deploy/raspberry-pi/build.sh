@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the demo gateway for a Raspberry Pi in a Debian 11 container and runs the armhf program
-# once under emulation. Needs Docker. The Rust toolchain is in the volume of
-# zephyr/scripts/container.sh.
+# once under emulation. Needs Docker. The Rust toolchain is in the volume
+# courier-zephyr-cache.
 #
 #   deploy/raspberry-pi/build.sh [output directory]      default: target/raspberry-pi
 #

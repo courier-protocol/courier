@@ -52,9 +52,7 @@ the first to do them as a whole.
 The Raspberry Pi is slow for a build. Therefore you build on another computer
 with Docker and copy the result. The
 [guide in the deploy directory](../deploy/raspberry-pi/README.md) has more
-details. Its last two sections are older than the first test over real Bluetooth.
-They still say that the throughput is not measured, and their test uses scripts of
-the older Zephyr module. For these two points use the pages here.
+details.
 
 1. Build the program on your computer:
 

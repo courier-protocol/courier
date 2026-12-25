@@ -5,12 +5,12 @@ creates its own key, so that its private key never leaves it. This changes one
 step: the device and the server must now exchange their credentials. The rest
 stays as you know it.
 
-This page uses the [Courier SDK for Zephyr](../../courier-zephyr-sdk/README.md).
-The SDK is a second repository, and it has no public address yet. You can do the
+This page uses the [Courier library for Zephyr](../../courier-zephyr/README.md).
+The library is a second repository, and it has no public address yet. You can do the
 steps only if you have a copy of it and a copy of this repository with
 `crates/`. Without them, read the page to judge the work.
 
-The SDK adds Courier to an application for the operating system Zephyr. For an
+The library adds Courier to an application for the operating system Zephyr. For an
 application, sending a message then looks like this:
 
 ```c
@@ -26,17 +26,17 @@ temperature. The function `on_result` gets the answer of the server.
 
 ## Try it without a board
 
-Zephyr can build an application as a Linux program. The SDK uses this to run its
+Zephyr can build an application as a Linux program. The library uses this to run its
 samples with a real server, a real gateway and a simulated Bluetooth radio, all
 in one Docker container. Do this step first, also if you have a board. If it
 works, your tools are complete, and a later error is on the side of the
 hardware.
 
 Create a directory with the name `courier-ws`, and put the copies of both
-repositories into it as `courier` and `courier-zephyr-sdk`. Then follow the
-[quick start of the SDK](../../courier-zephyr-sdk/README.md#quick-start-without-hardware).
+repositories into it as `courier` and `courier-zephyr`. Then follow the
+[quick start of the library](../../courier-zephyr/README.md#quick-start-without-hardware).
 It loads Zephyr into the same directory, and its last step is the command
-`courier-zephyr-sdk/scripts/demo.sh hello`. At the end the server prints
+`courier-zephyr/scripts/demo.sh hello`. At the end the server prints
 `uplink from ... to /hello: hello 0`, and the device prints
 `hello 0: received by the server`.
 
@@ -50,7 +50,7 @@ At present no board gives you a result that is certain, for one of two reasons:
 | Board | What helps you | What is missing |
 |-------|----------------|-----------------|
 | nRF54L15 DK | The samples have a configuration for it, and they build | Nobody ran them on this board |
-| Thingy:53 (nRF5340) | The source of the sample `dovecave` ran on it over real Bluetooth | This sample speaks to the server Dovecave, not to the server of this guide. The other samples have no configuration for the board. |
+| Thingy:53 (nRF5340) | The source of the sample `dovecave` of the Dovecave SDK ran on it over real Bluetooth | This sample speaks to the server Dovecave, not to the server of this guide. The other samples have no configuration for the board. |
 
 The simulation is thus the only way with a result that you can predict. If you
 want to work with a radio now, take the nRF54L15 DK. It needs the least work,
@@ -58,12 +58,12 @@ because you can flash a sample without a change. But expect problems that nobody
 has seen yet, and use the simulation to compare.
 
 With a Thingy:53 you can copy the configuration from the directory `boards` of
-the sample `dovecave`. With a board of your own, you write it first. The SDK
+the sample `dovecave` of the [Dovecave SDK](../../dovecave-zephyr-sdk/README.md). With a board of your own, you write it first. The library
 shows
-[which files this needs](../../courier-zephyr-sdk/docs/getting-started.md#another-board).
+[which files this needs](../../courier-zephyr/docs/getting-started.md#another-board).
 Then continue here. Only steps 5 to 7 are different for each board.
 
-The steps come from the guides of the SDK and of the gateway. Nobody did them in
+The steps come from the guides of the library and of the gateway. Nobody did them in
 this order with an nRF54L15 DK.
 
 ## Prepare the server and the gateway
@@ -116,12 +116,12 @@ the directory `courier-ws`.
    result out of it:
 
    ```
-   docker exec courier-sdk /courier-ws/courier-zephyr-sdk/scripts/build-sample.sh hello nrf54l15
-   docker cp courier-sdk:/cache/sdk-build/hello-nrf54l15/zephyr/zephyr.hex hello.hex
+   docker exec courier-zephyr /courier-ws/courier-zephyr/scripts/build-sample.sh hello nrf54l15
+   docker cp courier-zephyr:/cache/build/hello-nrf54l15/zephyr/zephyr.hex hello.hex
    ```
 
    If Docker does not find a running container, start it again with
-   `courier-zephyr-sdk/scripts/container.sh`.
+   `courier-zephyr/scripts/container.sh`.
 
 6. Write the image to the board. `nrfutil` is
    [a tool of Nordic](https://docs.nordicsemi.com/bundle/nrfutil/page/README.html).
@@ -157,7 +157,7 @@ the serial port.
    `--subject` is a name of your choice for the device:
 
    ```
-   courier-zephyr-sdk/scripts/provision.py --port /dev/ttyACM1 --subject sensor-1 \
+   courier-zephyr/scripts/provision.py --port /dev/ttyACM1 --subject sensor-1 \
        --server iot.example.com --server-credential <hexadecimal digits>
    ```
 
@@ -171,7 +171,7 @@ must be the correct line. The server trusts each device whose credential you
 enter, so take the line from the device itself.
 
 A second run of the script does not replace the identity of the device.
-[Provisioning](../../courier-zephyr-sdk/docs/provisioning.md) explains this, and
+[Provisioning](../../courier-zephyr/docs/provisioning.md) explains this, and
 how a production line can do this part without a console.
 
 ## The first message
@@ -220,12 +220,12 @@ this, and also what happens when the database is lost.
 
 ## Next steps
 
-The samples [telemetry](../../courier-zephyr-sdk/samples/telemetry/README.md)
-and [command](../../courier-zephyr-sdk/samples/command/README.md) show values
+The samples [telemetry](../../courier-zephyr/samples/telemetry/README.md)
+and [command](../../courier-zephyr/samples/command/README.md) show values
 that collect without a gateway, and requests of the server. For an application of
 your own, continue with
-[Getting started](../../courier-zephyr-sdk/docs/getting-started.md#your-own-application)
-in the SDK.
+[Getting started](../../courier-zephyr/docs/getting-started.md#your-own-application)
+in the library.
 
 On this page the gateway was a program in a terminal. For a longer test it must
 run alone and start again after a power failure: [Run a gateway](gateway.md).

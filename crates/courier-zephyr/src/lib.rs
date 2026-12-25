@@ -1,15 +1,15 @@
 //! C interface of the Courier device stack.
 //!
 //! A Zephyr application written in C links this crate as a static library. The Zephyr module
-//! in `zephyr/` of this repository builds the library, implements the port functions and offers
+//! in the repository courier-zephyr builds the library, implements the port functions and offers
 //! the public API `courier/courier.h`. `docs/zephyr.md` describes the design.
 //!
 //! Layers:
 //!
 //! ```text
 //! application (C)            courier/courier.h
-//! zephyr/src/*.c             thread, event queue, Bluetooth host, NVS, CSPRNG, shell
-//! ------------------------   zephyr/include/courier/courier_rs.h  (this crate)
+//! src/*.c                    thread, event queue, Bluetooth host, NVS, CSPRNG, shell
+//! ------------------------   include/courier/courier_rs.h  (this crate)
 //! api, instance, app, port   exported functions `courier_rs_*`, imported `courier_port_*`
 //! courier-device             state machine, no I/O
 //! ```

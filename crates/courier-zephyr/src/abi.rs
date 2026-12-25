@@ -1,6 +1,6 @@
 //! Layout of the structures that Rust and C share, as numbers.
 //!
-//! `zephyr/src/abi_check.c` holds the same table. If one side changes a structure, the build of
+//! `src/abi_check.c` holds the same table. If one side changes a structure, the build of
 //! that side fails until both tables and `ABI_VERSION` are changed.
 
 use crate::api::{RsConfig, RsStatus};

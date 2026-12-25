@@ -5,7 +5,7 @@ the firmware, the program of the device. Nobody wants to go there with a cable.
 The new firmware must therefore take the same way as the messages, through
 gateways that nobody trusts.
 
-A message transports about 500 bytes with the SDK, but a firmware image has
+A message transports about 500 bytes with the Courier library, but a firmware image has
 several hundred kilobytes. And an error has worse results than with a measured
 value. A wrong image could make the device useless or give it to an attacker.
 The update therefore needs two things more than a message: a way for large data
@@ -121,14 +121,17 @@ final form, so a later version of Courier can need a different manifest.
 
 ## Do your first update
 
-The sample `fw_update` of the SDK contains all parts. Start with the simulation,
+The Courier library for Zephyr verifies an update, but it has no code for the flash
+memory and the bootloader. The Dovecave SDK
+(`dovecave-zephyr-sdk`) adds them on top of the library. Its sample `fw_update`
+contains all parts. Start with the simulation,
 because an error in it damages no device. The simulation has a finished test for
 the update. It needs the container from the
-[quick start of the SDK](../../courier-zephyr-sdk/README.md#quick-start-without-hardware)
+[quick start of the Dovecave SDK](../../dovecave-zephyr-sdk/README.md#quick-start-without-hardware)
 and about five minutes:
 
 ```
-docker exec courier-sdk /courier-ws/courier-zephyr-sdk/scripts/test-samples.sh update
+docker exec dovecave-sdk /courier-ws/dovecave-zephyr-sdk/scripts/test-samples.sh update
 ```
 
 The test does everything by itself. It creates the keys, the images and the
@@ -137,7 +140,7 @@ self-test, so you also see the return to the old image. At the end it prints a
 line that starts with `PASS`. The steps are in its log:
 
 ```
-docker exec courier-sdk grep ^ok /cache/sdk-build/system-update.log
+docker exec dovecave-sdk grep ^ok /cache/dovecave-build/system-update.log
 ```
 
 You cannot offer a release of your own in the simulation. The images of the test
@@ -157,18 +160,18 @@ First the board needs a bootloader and a firmware that can receive an update.
 1. Build both:
 
    ```
-   docker exec courier-sdk /courier-ws/courier-zephyr-sdk/scripts/build-sample.sh fw_update nrf54l15
+   docker exec dovecave-sdk /courier-ws/dovecave-zephyr-sdk/scripts/build-sample.sh fw_update nrf54l15
    ```
 
    The script also creates an author key and a boot key for tests, if they do not
-   exist. They stay in the storage of the container, in `/cache/sdk-build/keys`.
+   exist. They stay in the storage of the container, in `/cache/dovecave-build/keys`.
    Each later build uses the same keys.
 
 2. Copy the two files out of the container:
 
    ```
-   docker cp courier-sdk:/cache/sdk-build/fw_update-nrf54l15/mcuboot/zephyr/zephyr.hex mcuboot.hex
-   docker cp courier-sdk:/cache/sdk-build/fw_update-nrf54l15/fw_update/zephyr/zephyr.signed.hex fw_update.hex
+   docker cp dovecave-sdk:/cache/dovecave-build/fw_update-nrf54l15/mcuboot/zephyr/zephyr.hex mcuboot.hex
+   docker cp dovecave-sdk:/cache/dovecave-build/fw_update-nrf54l15/fw_update/zephyr/zephyr.signed.hex fw_update.hex
    ```
 
 3. Write them to the board. The first command erases the chip with its old keys.
@@ -189,8 +192,8 @@ First the board needs a bootloader and a firmware that can receive an update.
 The board now runs release 1. The next release must have higher numbers,
 otherwise the device refuses it.
 
-5. In `courier-zephyr-sdk/samples/fw_update`, set `PATCHLEVEL = 1` in the file
-   `VERSION` and `CONFIG_COURIER_FW_SEQUENCE=2` in the file `prj.conf`.
+5. In `dovecave-zephyr-sdk/samples/fw_update`, set `PATCHLEVEL = 1` in the file
+   `VERSION` and `CONFIG_DOVECAVE_FW_SEQUENCE=2` in the file `prj.conf`.
 
 6. Repeat step 1. The container reads your changed files.
 
@@ -198,12 +201,12 @@ otherwise the device refuses it.
    The build has already put the tool `courier-suit-tool` into the container:
 
    ```
-   docker exec courier-sdk /cache/sdk-build/host/debug/courier-suit-tool release \
-       --key /cache/sdk-build/keys/author.pem --sequence 2 \
-       --image /cache/sdk-build/fw_update-nrf54l15/fw_update/zephyr/zephyr.signed.bin \
+   docker exec dovecave-sdk /cache/dovecave-build/host/debug/courier-suit-tool release \
+       --key /cache/dovecave-build/keys/author.pem --sequence 2 \
+       --image /cache/dovecave-build/fw_update-nrf54l15/fw_update/zephyr/zephyr.signed.bin \
        --vendor 0e4c8a7ab1d24f0d9f3de9c1a5b76210 --class 5d1f3b2c6a7848e2a0b94c1d8e7f6031 \
        --out /cache/release-2
-   docker cp courier-sdk:/cache/release-2 courier/release-2
+   docker cp dovecave-sdk:/cache/release-2 courier/release-2
    ```
 
    The values after `--vendor` and `--class` are the examples from `prj.conf`.
@@ -222,9 +225,9 @@ then Loading. After that the device restarts for the trial boot, and at the end
 the state is Confirmed.
 
 If you want to build with your own tools, use
-[the guide of the sample](../../courier-zephyr-sdk/samples/fw_update/README.md).
+[the guide of the sample](../../dovecave-zephyr-sdk/samples/fw_update/README.md).
 
-[Firmware update in the SDK](../../courier-zephyr-sdk/docs/firmware-update.md)
+[Firmware update in the Dovecave SDK](../../dovecave-zephyr-sdk/docs/firmware-update.md)
 describes the settings of a product. The exact format is in the
 [specification](../spec.md#appendix-a-firmware-update-profile-optional).
 

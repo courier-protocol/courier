@@ -29,7 +29,7 @@ The images for the nRF54L15 build, but nobody ran them on this chip.
 A *trace* is the list of functions that were active at a crash. On the Thingy:53
 some kinds of a crash gave less than this. A restart by the watchdog has no
 trace, and a trace ends after 16 addresses.
-[Diagnostics](../../courier-zephyr-sdk/docs/diagnostics.md) has the results for
+[Diagnostics](../../dovecave-zephyr-sdk/docs/diagnostics.md) has the results for
 each kind.
 
 Nobody has measured how many devices one gateway can serve, or how Courier
@@ -66,8 +66,8 @@ per day and needs one connection per day.
 
 A connection lasts at most 30 seconds, or 120 seconds with a firmware transfer.
 
-The times are fixed in the software, and the SDK has no option for them. It also
-has no function that stops the advertisement between two measurements. The SDK
+The times are fixed in the software, and the library has no option for them. It also
+has no function that stops the advertisement between two measurements. The library
 does not request parameters for the connection. The settings of Zephyr and of the
 gateway decide on them.
 
@@ -82,7 +82,7 @@ with your own device before you select a battery or promise a lifetime.
 The device software is for Arm processors with one of these cores: Cortex-M4, M7,
 M33, M35P or M55. Only the Cortex-M33 was used in tests: in the nRF5340 over real
 Bluetooth, and in an emulator without a radio. The build also has a setting for
-the Cortex-M4, which is in the nRF52 family, but no test of the SDK uses it.
+the Cortex-M4, which is in the nRF52 family, but no test of the library uses it.
 
 The memory decides next. These rounded values come
 from the builds for the nRF54L15:
@@ -103,11 +103,11 @@ samples.
 
 ## Bluetooth for other purposes
 
-Courier uses the Bluetooth of the device as if it were alone there. The SDK
+Courier uses the Bluetooth of the device as if it were alone there. The library
 configures one connection and takes an incoming connection as the one of a
 gateway. It also starts and stops the advertisement itself. If your application
 needs its own service for a phone at the same time, the two disturb each other.
-The SDK has no function that coordinates them, and nobody tested such an
+The library has no function that coordinates them, and nobody tested such an
 application.
 
 ## When gateways are rare
@@ -129,7 +129,7 @@ delete an older message. When a message expires, the application gets the result
 
 There is one gap. After a restart of the device, the application does not get the
 results of older messages. The sample
-[telemetry](../../courier-zephyr-sdk/samples/telemetry/README.md) shows the first
+[telemetry](../../courier-zephyr/samples/telemetry/README.md) shows the first
 point, but it keeps its values only in the RAM.
 
 ## Known problems
@@ -164,7 +164,7 @@ These parts do not exist, and no date exists for any of them:
 - storage in the gateway that survives a restart
 - a tool with which an owner moves a device to a new server when the old server
   is gone. The protocol describes this case.
-- a function in the SDK that sets a device back to its factory state
+- a function in the library that sets a device back to its factory state
 - protected storage for the keys in the device
 - the return to an old image after its successor confirmed itself
 - a cryptographic review. No condition or plan for it is published.
@@ -188,7 +188,7 @@ designed, not measured.
 | Largest firmware image | 1 MiB |
 | Connections with a firmware transfer | 4 per hour, each at most 120 seconds |
 
-The second group belongs to the SDK for Zephyr:
+The second group belongs to the library for Zephyr:
 
 | Subject | Value |
 |---------|-------|

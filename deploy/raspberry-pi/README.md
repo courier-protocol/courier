@@ -37,9 +37,8 @@ deploy/raspberry-pi/build.sh
 | `target/raspberry-pi/arm64/courier-gateway` | 64-bit Raspberry Pi OS 11 and later |
 
 The script also starts the 32-bit program once under emulation. The test
-with the emulated machine is `deploy/raspberry-pi/vm-test.sh`. It needs the
-results of `zephyr/scripts/system-test.sh`. `scripts/ci-zephyr.sh` runs all
-of it.
+with the emulated machine used the older Zephyr module of this repository. It
+was removed with this module on 2026-12-25.
 
 ## Install
 
@@ -112,7 +111,8 @@ Keep the devices in one room. Use a test server with test keys only.
 
 Preparation, on the computer:
 
-1. Run `scripts/ci-zephyr.sh <west workspace>`. It must pass.
+1. Run `scripts/ci.sh` of the repository `courier-zephyr`, and of
+   `dovecave-zephyr-sdk` for the update in step 3. They must pass.
 2. `cargo run -p courier-demo --bin courier-setup -- --dir target/demo`
 3. `cargo run -p courier-demo --bin courier-server -- --dir target/demo --listen 0.0.0.0:8443`
    The program prints `credential <hex>`. The device needs this value.
@@ -128,33 +128,32 @@ Step 2, `native_sim` with a second Bluetooth adapter against the Raspberry Pi:
 1. Use a Linux computer with a USB adapter (Bluetooth 5.0 or later). It must
    be another computer than the Raspberry Pi, or an additional adapter
    `hci1`. Do not use the adapter of the gateway.
-2. Build the sample on this computer or in the container:
-   `zephyr/scripts/build-native-sim.sh`. For the Raspberry Pi itself use
-   `zephyr/scripts/debian11-toolchain.sh` and
-   `zephyr/scripts/build-native-sim-armv7.sh`.
+2. Build the sample `command` of `courier-zephyr` on this computer or in the
+   container: `scripts/build-sample.sh command native_sim`.
 3. `sudo hciconfig hci1 down`, so that BlueZ does not use the adapter.
 4. `sudo ./zephyr.exe -bt-dev=hci1 -uart_stdinout -flash=flash.bin`
    The program needs `CAP_NET_ADMIN`.
 5. In its shell: `courier provision test-1`. Copy the line
    `courier-registration:1:...` to the server: `/device <line>`.
 6. In its shell: `courier bind iot.example.com <hex of the server>`.
-7. Expected on the server: `uplink from <kid> to /temp: ...` in less than
-   30 s. Expected on the device: `response 2.05`.
+7. Expected on the server: `uplink from <kid> to /interval: 900` in less
+   than 30 s.
 8. On the server: `/put interval 60`. Expected in less than 3 minutes:
    `response 2.04`.
 9. Stop the program and start it again with the same flash file. The interval
-   stays 60 s, and the server shows the next value.
+   stays 60 s, and the server shows the next message.
 10. Disconnect the network cable of the Raspberry Pi for 5 minutes. The log
-    shows `offline`. Connect it again. The server shows the values of this
-    time.
+    shows `offline`. Connect it again. The server shows the messages of
+    this time.
 
 Step 3, nRF54L15 DK:
 
-1. Flash the variant `update` (`zephyr/README.md`, "Flash").
-2. Repeat 5 to 10 of step 2 over the serial console of the DK, 115200 baud.
+1. Flash the sample `fw_update` of `dovecave-zephyr-sdk`. The steps are in
+   [Do your first update](../../docs/firmware-update.md#do-your-first-update).
+2. Repeat 5 to 7, 9 and 10 of step 2 over the serial console of the DK, 115200 baud.
    In place of 9, press the reset button.
 3. Update: build an image with a higher version and create a release
-   (`zephyr/README.md`, "Firmware update"). On the server: `/offer DIR`.
+   (same page). On the server: `/offer DIR`.
    Record the time from here. Expected: `state 1`, `state 2`, later `state 5`, a restart of the device,
    `state 6`.
 4. Refusal: `/offer` with a release of another key. Expected: `state 8`,
@@ -169,7 +168,7 @@ Step 3, nRF54L15 DK:
    server. Repeat with an image that disables interrupts and loops. Expected:
    the watchdog restarts the device after 360 s.
 8. Debug port lock, as the last test: it needs a `recover`, which erases the
-   chip. Flash `production-test-key`. Try to attach a debugger, also with a
+   chip. Flash the field variant of `fw_update`. Try to attach a debugger, also with a
    reset held (`nrfutil device read --address 0x0 --direct`, J-Link "connect
    under reset"). Expected: every attempt fails until `nrfutil device recover`.
 

@@ -1,6 +1,6 @@
 //! Radio over TCP. TEST ONLY: a script with a virtual Bluetooth controller takes the place of
-//! the radio (`zephyr/scripts/radio`). The connection has no protection, so only a loopback
-//! address is accepted.
+//! the radio (`scripts/sim` of the repository courier-zephyr). The connection has no protection,
+//! so only a loopback address is accepted.
 //!
 //! One line per event or command. Bytes are hexadecimal, `conn` is a number of the gateway.
 //!

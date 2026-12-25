@@ -9,7 +9,7 @@ publish.workspace = true
 
 # The Zephyr module builds this crate as a static library:
 #   cargo rustc -p courier-zephyr --crate-type staticlib --features panic-handler ...
-# (zephyr/CMakeLists.txt). The workspace builds it as an rlib and runs its tests on the host.
+# (CMakeLists.txt of the repository courier-zephyr). The workspace builds it as an rlib and runs its tests on the host.
 
 [features]
 default = []

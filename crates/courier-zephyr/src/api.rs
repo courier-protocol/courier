@@ -1,6 +1,6 @@
 //! Exported functions: what the stack offers to the platform.
 //!
-//! The declarations are in `zephyr/include/courier/courier_rs.h`. An application does not call
+//! The declarations are in `include/courier/courier_rs.h`. An application does not call
 //! these functions. It uses `courier/courier.h`, whose implementation adds the thread and the
 //! locking.
 //!

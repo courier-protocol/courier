@@ -5,6 +5,20 @@ stack, the decisions behind it and the state of the code. Section numbers
 without a document name refer to this document. `spec.md` is the protocol
 specification, `ARCHITECTURE.md` describes the Rust crates.
 
+This document is a record of 2026-12-23. The module was then in the directory
+`zephyr/` of this repository. On 2026-12-25 the directory was removed. Paths
+below `zephyr/` in this document name files of the commit `f82f636`. The
+present code is in two repositories:
+
+- `courier-zephyr`, the Courier library for Zephyr: API, Bluetooth, storage,
+  verification of a firmware image
+- `dovecave-zephyr-sdk`, the Dovecave SDK: flash slots, MCUboot, trial boot,
+  watchdog, crash reports
+
+The script `scripts/ci-zephyr.sh` and the test of the gateway in an emulated
+Raspberry Pi (Section 8.4) were removed with the directory. Both repositories
+have their own script `scripts/ci.sh`.
+
 The stack is experimental. The protocol and the implementation have no
 cryptographic review (`issues.md`, R-01). Do not use it in a product.
 

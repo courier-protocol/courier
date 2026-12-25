@@ -68,7 +68,9 @@ implementation has these parts:
 - a server for tests, which keeps its data only in memory
 - software for devices with Zephyr, an open operating system for
   microcontrollers. It is in a repository of its own, the
-  [Courier SDK for Zephyr](../../courier-zephyr-sdk/README.md).
+  [Courier library for Zephyr](../../courier-zephyr/README.md). The code that
+  installs a firmware update is in a third repository, the
+  [Dovecave SDK](../../dovecave-zephyr-sdk/README.md).
 
 Only the specification is public at present. The
 [state of the project](../README.md#status) says what this means for your copy.

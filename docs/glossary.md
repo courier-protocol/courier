@@ -3,7 +3,7 @@
 The pages of this directory use one word for each thing. The reference documents,
 the programs and the code sometimes use another one. The column on the right of
 the first table has this other word. The second table explains the words that
-appear mainly in the guides of the SDK and in the specification.
+appear mainly in the guides of the library and in the specification.
 
 ## Terms of these pages
 
@@ -28,7 +28,7 @@ appear mainly in the guides of the SDK and in the specification.
 | Image | File with the complete firmware | |
 | Key exchange | Messages with which the device and the server prove who they are and create common keys | Handshake, EDHOC |
 | Manifest | Signed description of a release: product, sequence number, hash of the image | SUIT envelope |
-| MCUboot | Open-source bootloader that the SDK uses | |
+| MCUboot | Open-source bootloader. The Dovecave SDK uses it for the firmware update | |
 | Message | Encrypted data that the device sends to its server | Uplink |
 | Offer | Request of the server to install a release | `fw-offer` |
 | OSCORE | Internet standard for the encryption of the messages | |
@@ -45,7 +45,7 @@ appear mainly in the guides of the SDK and in the specification.
 | Virtual device | Device code inside the test gateway, without a radio | |
 | Zephyr | Open operating system for microcontrollers | |
 
-## Terms of the SDK and the specification
+## Terms of the library and the specification
 
 CoAP comes first, because several other words belong to it. You do not have to
 learn CoAP for Courier. It is sufficient to know that each message has a method,
@@ -54,20 +54,20 @@ a path and a content, and that each answer has a code.
 | Term | Meaning |
 |------|---------|
 | CoAP | Internet standard for short messages between small devices. It is similar to HTTP. Courier uses its message format. |
-| Method | What the sender wants: `GET` reads a value, `PUT` sets a value, `POST` gives data or starts an action. The functions of the SDK send a `POST` if you do not select another method. |
+| Method | What the sender wants: `GET` reads a value, `PUT` sets a value, `POST` gives data or starts an action. The functions of the library send a `POST` if you do not select another method. |
 | Code | Result in an answer. 2.xx is a success, 4.xx is an error in the request, 5.xx is an error of the receiver. 2.04 means "changed", 2.05 means "here is the content". |
 | Resource | A path on the device together with the function that executes its requests |
 | CBOR | Compact binary format for data, with the same purpose as JSON |
-| Client | The part of the SDK with which an application works, `courier/client.h` |
+| Client | The part of the library with which an application works, `courier/client.h` |
 | Subject | Name of a device in its credential, for example `sensor-1` |
 | Binding | The connection of a device to one server: name, credential and common keys. The client uses one. |
 | Claim | Procedure in which an owner with a secret code gives the device a new server |
 | Record | Small piece of data that an application stores permanently in the device |
 | GATT | The part of Bluetooth Low Energy with which connected devices exchange values |
 | Nonce | Number that must be different for each encryption with the same key. A repetition breaks the encryption. |
-| NVS, ZMS | Two storage systems of Zephyr for small records in the flash memory. The SDK uses NVS. |
+| NVS, ZMS | Two storage systems of Zephyr for small records in the flash memory. The library uses NVS. |
 | RRAM | Permanent memory of the nRF54L15. It needs no erase before a write, in contrast to flash. |
-| KMU, TF-M | Protection for keys in a chip: a hardware unit of Nordic and a separate secure firmware. The SDK uses neither. |
+| KMU, TF-M | Protection for keys in a chip: a hardware unit of Nordic and a separate secure firmware. The library uses neither. |
 | Kconfig | The system with which Zephyr sets options. An application writes them into `prj.conf`. |
 | Devicetree, overlay | Description of the hardware for Zephyr, and a file that changes it for one application |
 | Sysbuild | Tool of Zephyr that builds the bootloader together with the application |

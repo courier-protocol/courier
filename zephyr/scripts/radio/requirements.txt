@@ -1,3 +1,0 @@
-# Virtual Bluetooth controllers for tests without hardware. Apache-2.0.
-# Install into a project-local virtual environment, never system-wide.
-bumble==0.0.236

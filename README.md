@@ -44,8 +44,9 @@ program for download. You build the programs from the source.
 | HTTPS between gateway and server | Implemented. Tested on the loopback interface with a private CA, and with one public server. |
 | BLE central of the gateway (`btleplug`) | Ran with the built-in Bluetooth of a Raspberry Pi 3B, and with a virtual Bluetooth controller in an emulated ARMv7 machine. Not tested with a radio on macOS. |
 | Device on a microcontroller | The logic and an example firmware build for `thumbv7em-none-eabihf`. |
-| Device on Zephyr | A Zephyr module with a C API and drivers (`zephyr/`, [`docs/zephyr.md`](docs/zephyr.md)). On `native_sim` the sample ran against the gateway and the server: key exchange, messages in both directions, restart, offline delivery, signed firmware update with MCUboot. Keys are stored without hardware protection. The current module is in the repository [`courier-zephyr-sdk`](../courier-zephyr-sdk/README.md), which must be beside this one and has no public address yet. |
-| Zephyr device on a Thingy:53 (nRF5340) | Ran over real Bluetooth, with the nRF Connect SDK 3.3.0. The application of this test is the sample `dovecave` of the SDK. |
+| Device on Zephyr | The [Courier library for Zephyr](../courier-zephyr/README.md) with a C API and drivers. It is a repository of its own, which must be beside this one and has no public address yet. On `native_sim` its samples ran against the gateway and the server: key exchange, messages in both directions, restart, offline delivery. Keys are stored without hardware protection. |
+| Firmware update and crash reports on Zephyr | Not in this project. The [Dovecave SDK](../dovecave-zephyr-sdk/README.md) adds them on top of the library: signed firmware update with MCUboot, tested on `native_sim`. The library verifies the manifest and the image. |
+| Zephyr device on a Thingy:53 (nRF5340) | Ran over real Bluetooth, with the nRF Connect SDK 3.3.0. The application of this test is the sample `dovecave` of the Dovecave SDK. |
 | Zephyr device on an nRF54L15 DK | The images build. Nobody ran them on the board. |
 | Gateway on a Raspberry Pi | Program, systemd unit and guide in `deploy/raspberry-pi/`. The program ran on a Raspberry Pi 3B with Raspbian 11, without the systemd unit. After a broken connection the Bluetooth chip can stop to answer. The gateway does not repair this. |
 | Gateway in a container | Image and manifests in `deploy/container/` and `deploy/kubernetes/`. Tested with a simulated BlueZ. Not tested with a real adapter. |
@@ -84,10 +85,9 @@ Known open points of the implementation:
 | `crates/courier-demo` | Demo programs: gateway, server, virtual device |
 | `crates/courier-firmware-example` | Example main loop for a Cortex-M4F |
 | `crates/courier-suit` | SUIT manifest processor (`no_std`), author tool `courier-suit-tool` for test releases |
-| `crates/courier-zephyr` | C interface of the device stack (`no_std`) |
+| `crates/courier-zephyr` | C interface of the device stack (`no_std`). The Zephyr module that uses it is the repository `courier-zephyr`. |
 | `crates/courier-seal` | Optional encryption of a payload for a receiver behind the server (`no_std`). Experimental. |
-| `zephyr/` | Older copy of the Zephyr module, with its test scripts. Use `courier-zephyr-sdk` for a new application. |
-| `deploy/raspberry-pi/` | Gateway for the Raspberry Pi: build, systemd unit, test in an emulated machine, guide |
+| `deploy/raspberry-pi/` | Gateway for the Raspberry Pi: build, systemd unit, guide |
 | `deploy/container/`, `deploy/kubernetes/` | Gateway in a container |
 | [`docs/`](docs/README.md) | Documentation for a first contact with Courier |
 | [`docs/zephyr.md`](docs/zephyr.md) | Design of the Zephyr device stack, state of 2026-12-23 |
@@ -100,7 +100,7 @@ The build needs Rust 1.88, a C compiler and libclang.
 cargo test --workspace       # unit tests, scenarios, attacks, 32 random worlds
 scripts/check-embedded.sh    # thumbv7em-none-eabihf, needs an ARM C compiler
 scripts/check-advisories.sh  # RustSec advisories, needs cargo-audit
-scripts/ci-zephyr.sh <west workspace>   # Zephyr device, nRF54L15 image, Raspberry Pi gateway; needs Docker
+deploy/raspberry-pi/build.sh # gateway for the Raspberry Pi, needs Docker
 ```
 
 The simulator runs the device, gateway and server code with simulated time

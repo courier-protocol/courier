@@ -75,10 +75,10 @@ Zephyr, they are in the flash memory without encryption. A person who can read
 this memory can copy the device.
 
 The samples also have an open console for tests. A person at this console can
-connect a new device to a wrong server. The sample for firmware updates has a
-variant that removes the console and locks the access for a debugger. This lock
+connect a new device to a wrong server. The sample for firmware updates of the
+Dovecave SDK has a variant that removes the console and locks the access for a debugger. This lock
 was not tested on hardware.
-[Security of the SDK](../../courier-zephyr-sdk/docs/security.md) has the details
+[Security of the library](../../courier-zephyr/docs/security.md) has the details
 for the device.
 
 A copied device endangers only itself, because each device has its own key. It

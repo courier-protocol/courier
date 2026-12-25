@@ -46,10 +46,12 @@ courier-suit      no_std   SUIT manifest processor of the firmware update profil
 courier-zephyr    no_std   C interface of the device stack for Zephyr applications
 ```
 
-`zephyr/` is a Zephyr module: the public C API, the ports of the driver
-traits (Bluetooth host, NVS, CSPRNG, firmware slot), a shell for provisioning and a sample.
-It builds `courier-zephyr` as a static library. `docs/zephyr.md` describes
-the design, the decisions, the state and the open work.
+The repository `courier-zephyr`, the Courier library for Zephyr, is the
+Zephyr module: the public C API, the ports of the driver traits (Bluetooth
+host, NVS, CSPRNG), a shell for provisioning and samples. It builds the crate
+`courier-zephyr` as a static library. The code that writes a firmware image to
+its slot is in the Dovecave SDK (`dovecave-zephyr-sdk`). `docs/zephyr.md`
+describes the design and the decisions of 2026-12-23.
 `deploy/raspberry-pi/` has the gateway for the Raspberry Pi. `courier-demo` has
 the default feature `server`; without it only `courier-gateway` is built, and
 its dependency tree has no `courier-security`, `lakers` or `liboscore`.
@@ -86,7 +88,7 @@ Tests. `cargo test --workspace` runs 485. The table has the numbers with all fea
 | `courier-server` | 78 (77 without features) |
 | `courier-sim` | 3 unit tests, 23 scenarios, 13 attacks, 3 sweep tests with 32 random worlds |
 | `courier-net` | 3 unit tests, 10 tests of the front end and the client, 8 of them with TLS connections on the loopback interface |
-| `courier-ble` | 3 unit tests. `deploy/raspberry-pi/vm-test.sh` runs the connection code with BlueZ 5.55 and a virtual controller. |
+| `courier-ble` | 3 unit tests. The connection code ran with BlueZ 5.55 and a virtual controller on 2026-12-23. This test was removed. |
 | `courier-demo` | 2 unit tests, 1 end-to-end test over HTTPS |
 | `courier-suit` | 19 unit tests, 1 test of the vectors, 1 test of the author tool. |
 | `courier-zephyr` | 4 with `fw-update`, 2 without: life cycle through the C interface with mock ports, body and path helpers, image storage. |
@@ -631,9 +633,9 @@ Sweep after the review step (`target/sim/release/examples/sweep 60 <seed>`):
 
 ## 8. Out of scope
 
-- Tests on hardware. Drivers for Zephyr exist (`zephyr/`, `docs/zephyr.md`).
-  They ran on `native_sim` with a virtual Bluetooth controller against the
-  gateway and server programs. They did not run on a microcontroller.
+- Tests on hardware. The drivers for Zephyr are in the repository
+  `courier-zephyr`. `docs/limits.md` has the results of the first test on a
+  microcontroller.
 - Block-wise transfer and a second BLE connection of a device.
 - A durable `Store`, and storage of the gateway snapshot in a file.
 - A way to take the source address of a gateway from a reverse proxy.
