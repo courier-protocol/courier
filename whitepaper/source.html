@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Courier whitepaper</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,400;0,600;0,700;1,400&display=swap">
+<style>
+@font-face{font-family:Homing;font-weight:400;src:url(@@REG@@) format("woff2")}
+@font-face{font-family:Homing;font-weight:500;src:url(@@BOLD@@) format("woff2")}
+:root{color-scheme:light dark;--night:#121a2b;--dusk:#1f3148;--signal:#23cdcf;--seal:#ff6a4d;
+--bg:light-dark(#fff,#0d1320);--ink:light-dark(#121a2b,#e9f1f4);--soft:light-dark(#46546a,#a9b8c7);--teal:light-dark(#00747a,#4fdcdd);--red:light-dark(#b83219,#ff8d75);
+--mist:light-dark(#e4f5f5,#15263a);--warm:light-dark(#ffe7e1,#43231f);--line:light-dark(#c9d6dc,#2c3f56)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.58 "Hanken Grotesk","Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+h1,h2,h3,.d{font-family:Homing,"Hanken Grotesk",sans-serif;font-weight:500;letter-spacing:-.012em;text-wrap:balance}
+h1{font-size:clamp(38px,6vw,70px);letter-spacing:-.022em;line-height:1.04;margin:0 0 22px}
+h2{font-size:clamp(28px,3.6vw,40px);line-height:1.14;margin:0 0 20px}
+h3{font-size:20px;line-height:1.25;margin:30px 0 8px}
+p{margin:0 0 14px;max-width:68ch}a{color:var(--teal);text-underline-offset:3px}
+ul,ol{padding-left:1.25em;max-width:68ch;margin:0 0 14px}li{margin:5px 0}
+.w{max-width:1120px;margin:auto;padding:0 24px}section{padding:58px 0}
+header{background:var(--night);color:#fff}header a{color:var(--signal)}
+.top{display:flex;align-items:center;gap:12px;padding:20px 0 0;font-size:21px}.top img{width:46px;height:46px;border-radius:10px}.top span:last-child{margin-left:auto;font:14px "Hanken Grotesk",sans-serif;color:#b9c9d6;text-align:right}
+.hero{padding:52px 0 0}.hero p{font-size:19px;color:#d5e1e8;max-width:62ch}
+svg{display:block;width:100%;height:auto}svg text{font-family:"Hanken Grotesk",Arial,sans-serif}svg .t{font-family:Homing,sans-serif;font-weight:500}
+nav{display:flex;gap:22px;overflow-x:auto;padding:14px 0;font-size:15px}nav a{flex:none;color:#fff;text-decoration:none;padding:8px 0}nav a:hover{color:var(--signal)}.navb{background:var(--dusk)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px 44px}
+.mist{background:var(--mist)}
+table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.4}th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}thead th{font-size:13.5px;vertical-align:bottom}tbody th{font-weight:700}tbody th small{display:block;font-weight:400;color:var(--soft);font-size:13px}
+.scroll{overflow-x:auto}.mx{min-width:820px}.mx td{width:14.5%}
+.y::before,.p::before,.n::before,.q::before{content:"";display:inline-block;width:13px;height:13px;margin-right:7px;vertical-align:-1px;border:2px solid var(--teal);border-radius:3px}
+.y::before{background:var(--teal)}.p::before{background:linear-gradient(90deg,var(--teal) 50%,transparent 50%)}.n::before{border-color:var(--red);border-radius:50%}.q::before{border-style:dotted;border-color:var(--soft)}
+tr.me th,tr.me td{background:var(--mist);border-bottom:0}
+figure{margin:26px 0}figcaption{font-size:14.5px;color:var(--soft);margin-top:10px;max-width:72ch}
+.fn{display:grid;grid-template-columns:minmax(0,210px) minmax(0,1fr);gap:4px 18px;padding:11px 0;border-bottom:1px solid var(--line)}.fn b{line-height:1.3}
+.tag{display:inline-block;font-weight:700;font-size:13.5px;padding:1px 9px;border-radius:5px;margin-right:8px;background:var(--mist);color:var(--teal)}.tag.new{background:var(--seal);color:#121a2b}.tag.pro{background:transparent;box-shadow:inset 0 0 0 1.5px var(--teal)}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:26px}.three ul{padding-left:1.1em;font-size:15.5px}.three h3{margin-top:0}
+.key{font-family:Homing,sans-serif;font-weight:500;letter-spacing:-.02em;font-size:44px;line-height:1.05;color:var(--teal)}
+.end{background:var(--night);color:#fff}.end a{color:var(--signal)}.end p,.end li{color:#dbe6ec}.end h2{color:#fff}
+.src{font-size:14px;columns:2 320px;column-gap:44px}.src li{break-inside:avoid}.src a{overflow-wrap:anywhere}
+@media(max-width:600px){.fn{grid-template-columns:1fr}section{padding:44px 0}.top span:last-child{display:none}.wide{overflow-x:auto}.wide svg{width:760px}}
+@media print{:root{color-scheme:light}@page{size:A4;margin:15mm 0 14mm}@page:first{margin-top:0}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-size:10.4pt;line-height:1.48}.w{padding:0 17mm;max-width:none}.navb{display:none}section{padding:7mm 0}h1{font-size:31pt}h2{font-size:19pt}h2,h3{break-after:avoid}h3{font-size:12.5pt}
+figure,tr,.fn,.three>div,li{break-inside:avoid}.hero{padding-top:14mm}.hero p{font-size:12.5pt}table{font-size:8.9pt}thead th,tbody th small{font-size:8.3pt}.mx{min-width:0}th,td{padding:3px 6px}.scroll{overflow:visible}.src{font-size:8.6pt}.key{font-size:26pt}.end{break-inside:avoid}.see{font-size:9.4pt}.two{grid-template-columns:1fr 1fr;gap:0 9mm}.three{grid-template-columns:1fr 1fr 1fr;gap:5mm 7mm}.three ul,.three p{font-size:9.6pt}.two h3:first-child{margin-top:0}}
+</style></head><body>
+<header><div class="w"><div class="top"><img src="@@LOGO@@" alt=""><span class="d">Courier</span><span>Whitepaper, 23 December 2026</span></div>
+<div class="hero"><h1>Open delivery for Bluetooth devices</h1>
+<p>Courier lets a battery-powered Bluetooth device exchange messages with a server of its owner's choice. Any gateway can carry the message. Only the server and the device can open it.</p></div>
+<div class="wide"><svg viewBox="0 0 1072 372" role="img" aria-label="A device passes sealed messages through three independent gateways to two independent servers. The seal is opened only at the server.">
+<g fill="none" stroke="#23cdcf" stroke-width="2.5">
+<path d="M196 186C290 186 300 66 418 66"/><path d="M196 186H418"/><path d="M196 186C290 186 300 306 418 306" stroke-dasharray="3 8" stroke-linecap="round"/>
+<path d="M590 66C720 66 720 118 838 118"/><path d="M590 186C720 186 720 118 838 118"/><path d="M590 306C720 306 720 262 838 262" stroke-dasharray="3 8" stroke-linecap="round"/></g>
+<g fill="#1f3148" stroke="#fff" stroke-width="2.5"><rect x="42" y="132" width="154" height="108" rx="22"/><rect x="418" y="32" width="172" height="68" rx="16"/><rect x="418" y="152" width="172" height="68" rx="16"/><rect x="418" y="272" width="172" height="68" rx="16"/><rect x="838" y="74" width="192" height="88" rx="16"/><rect x="838" y="218" width="192" height="88" rx="16"/></g>
+<g fill="#23cdcf"><rect x="191" y="181" width="10" height="10"/><rect x="413" y="61" width="10" height="10"/><rect x="413" y="181" width="10" height="10"/><rect x="413" y="301" width="10" height="10"/><rect x="585" y="61" width="10" height="10"/><rect x="585" y="181" width="10" height="10"/><rect x="585" y="301" width="10" height="10"/><rect x="833" y="113" width="10" height="10"/><rect x="833" y="257" width="10" height="10"/></g>
+<g fill="#ff6a4d"><rect x="340" y="172" width="42" height="28" rx="4"/><rect x="696" y="126" width="42" height="28" rx="4"/><rect x="696" y="268" width="42" height="28" rx="4"/></g>
+<g fill="none" stroke="#121a2b" stroke-width="2.5"><path d="M342 175l19 14 19-14M698 129l19 14 19-14M698 271l19 14 19-14"/></g>
+<g fill="#fff" text-anchor="middle"><g class="t" font-size="20"><text x="119" y="181">Device</text><text x="504" y="62">Phone</text><text x="504" y="182">Home hub</text><text x="504" y="302">Vehicle</text><text x="934" y="112">Server A</text><text x="934" y="256">Server B</text></g>
+<g font-size="15" fill="#c4d4de"><text x="119" y="206">BLE only</text><text x="504" y="84">online</text><text x="504" y="204">online</text><text x="504" y="324">offline, delivers later</text><text x="934" y="136">opens the seal</text><text x="934" y="280">another operator</text></g>
+<g font-size="15" fill="#fff"><text x="361" y="160">sealed message</text></g></g></svg></div></div>
+<div class="navb"><div class="w"><nav><a href="#why">Why</a><a href="#what">What it offers</a><a href="#how">How it works</a><a href="#gateway">Run a gateway</a><a href="#standards">Standards</a><a href="#market">Comparison</a><a href="#lessons">Lessons</a><a href="#limits">Limits</a><a href="#join">Contribute</a><a href="#sources">Sources</a></nav></div></div></header>
+
+<section id="why"><div class="w"><h2>A sensor should outlive its vendor's cloud</h2>
+<div class="two"><div><p>Bluetooth Low Energy (BLE) runs in sensors, locks, meters and tags. These devices have no Internet connection of their own. They need a gateway: a phone, a hub or a small computer that passes their data on.</p>
+<p>In most products, one vendor supplies the gateway, the app and the cloud. The device works with this chain and no other. If the vendor ends the service, the hardware still works, but its data has nowhere to go.</p></div>
+<div><p>The gateways that already surround a device cannot help. A neighbour's hub or a passing phone has Bluetooth and Internet access, but no common way exists to hand it a message for someone else's server.</p>
+<p>Courier is a draft for such a common way. It is an open specification under the Apache 2.0 licence. It has no central cloud, no account system and no registry of devices, gateways or servers.</p></div></div></div></section>
+
+<section id="what" class="mist"><div class="w"><h2>Five properties define Courier</h2>
+<div class="three"><div><h3>Open gateways</h3><p>Anyone can run a gateway. It needs no account, no key and no registration.</p></div><div><h3>Independent servers</h3><p>Anyone can run a server. One gateway serves the devices of many servers.</p></div><div><h3>End-to-end protection</h3><p>A gateway cannot read, change or forge a message.</p></div><div><h3>Delivery in both directions</h3><p>A server reaches a moving device through whichever gateway is near it.</p></div><div><h3>Offline delivery</h3><p>A gateway without Internet access stores messages and delivers them later.</p></div><div><h3>Outside the scope</h3><p>Real-time control, guaranteed delivery and payment of gateway operators.</p></div></div></div></section>
+
+<section id="how"><div class="w"><h2>A message travels like a sealed letter</h2>
+<figure><div class="wide"><svg viewBox="0 0 1072 430" role="img" aria-label="Sequence between device, gateway and server: advertisement, server name, consent check, sync with uplink, response with waiting downlinks, delivery to the device." fill="none" stroke="currentColor" stroke-width="2">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<path d="M110 56V420M536 56V420M962 56V420" stroke-dasharray="2 7"/>
+<g marker-end="url(#a)"><path d="M116 98H528"/><path d="M116 154H528"/><path d="M542 210H954"/><path d="M542 280H954"/><path d="M956 336H544"/><path d="M530 392H118"/></g>
+<g fill="currentColor" stroke="none" text-anchor="middle"><g class="t" font-size="21"><text x="110" y="34">Device</text><text x="536" y="34">Gateway</text><text x="962" y="34">Server</text></g>
+<g font-size="16"><text x="322" y="88">Advertisement: server hint, rotating ID</text><text x="322" y="144">Server name and sealed uplink</text><text x="749" y="200">Consent check: certificate and reply</text><text x="749" y="270">Sync: rotating ID and sealed uplink</text><text x="749" y="326">Sealed response and waiting downlinks</text><text x="322" y="382">Response and downlinks, sealed</text></g></g></svg></div>
+<figcaption>Path through an online gateway. An offline gateway stores the sealed uplink and runs the consent check and the sync later.</figcaption></figure>
+<div class="two"><div><h3>The device announces itself</h3><p>The advertisement contains a 4-byte hash of the server name and an 8-byte ID that changes every 15 minutes. After the connection, the device sends the full server name and its sealed messages.</p>
+<h3>The gateway asks the server first</h3><p>The gateway finds the server through DNS. It sends device data only to a host that holds a valid certificate for its name and answers as a Courier server. Private addresses are blocked. Attackers therefore cannot use the gateways of others to flood hosts that do not run Courier.</p></div>
+<div><h3>The reply comes back the same way</h3><p>The gateway reports the rotating ID that it heard. The server recognises its device and returns waiting messages. The device needs no fixed gateway, and the server needs no map of device locations.</p>
+<h3>Copies do no harm</h3><p>Several gateways can carry the same message. The receiver processes it once and answers each copy with the stored response. A message counts as delivered only when the other end confirms it with a verified response.</p></div></div>
+<h3>Firmware updates</h3><p>A device can fetch large files in blocks through several gateways and verify each block by hash. An optional profile uses signed IETF SUIT manifests. The signature comes from the firmware author, so a server alone cannot install software.</p></div></section>
+
+<section id="gateway" class="mist"><div class="w"><h2>What a gateway can and cannot do</h2>
+<p>A Courier gateway carries messages for strangers. Operators and device owners should know exactly what that means.</p>
+<div class="three see"><div><h3>It cannot</h3><ul><li>read or change message contents</li><li>impersonate a device or a server</li><li>claim a delivery that did not happen</li></ul></div>
+<div><h3>It can see</h3><ul><li>the name of the server that a device uses</li><li>the rotating ID of a device</li><li>the size and time of messages</li><li>when and where it met a device</li></ul></div>
+<div><h3>It can disrupt</h3><ul><li>drop or delay messages. Other gateways can still deliver them.</li><li>occupy a device while it stays nearby</li><li>recognise a device for up to 24 hours per copy, if it carries messages for offline delivery</li></ul></div></div></div></section>
+
+<section id="standards"><div class="w"><h2>Existing standards carry most of the design</h2>
+<p>Courier uses published standards wherever they fit. OSCORE protects the messages <a href="#s3">[3]</a>. EDHOC establishes the keys with an ephemeral Diffie-Hellman exchange <a href="#s4">[4]</a>. "Reuse" marks a standard used as published. "Profile" marks a known technique with fixed rules for this use. "New" marks parts for which no published standard was found.</p>
+<div id="fn"></div></div></section>
+
+<section id="market" class="mist"><div class="w"><h2>How Courier compares</h2>
+<p>Many projects solve a part of this problem. None of the systems found covers all five properties. Entries for commercial networks rest on operator documentation. "Open" means that the sources did not settle the point.</p>
+<div class="scroll"><table class="mx"><thead><tr><th>System</th><th>Anyone can run a gateway</th><th>Independent servers</th><th>End-to-end protection</th><th>Downlink to moving devices</th><th>Offline delivery</th></tr></thead><tbody>
+<tr><th>Golioth Pouch <a href="#s5">[5]</a><small>Product, beta</small></th><td class="n">Authorised per project</td><td class="n">One cloud</td><td class="y">Yes</td><td class="p">Reply to a device sync</td><td class="n">No</td></tr>
+<tr><th>Amazon Sidewalk <a href="#s6">[6]</a><small>In operation</small></th><td class="n">Amazon devices</td><td class="p">Through Amazon</td><td class="y">Layered</td><td class="y">Last gateway heard</td><td class="q">Open</td></tr>
+<tr><th>Hubble Network <a href="#s7">[7]</a><small>In operation</small></th><td class="p">SDK key needed</td><td class="n">One cloud</td><td class="p">Customer can add it</td><td class="n">None documented</td><td class="q">Open</td></tr>
+<tr><th>Helium IoT <a href="#s8">[8]</a><small>LoRaWAN, in operation</small></th><td class="y">Yes</td><td class="p">Through a shared router</td><td class="p">As in LoRaWAN</td><td class="y">Yes</td><td class="q">Open</td></tr>
+<tr><th>Packet Broker <a href="#s9">[9]</a><small>LoRaWAN, in operation</small></th><td class="n">Member networks</td><td class="p">Through a broker</td><td class="p">As in LoRaWAN</td><td class="y">Yes</td><td class="q">Open</td></tr>
+<tr><th>Nebula <a href="#s10">[10]</a><small>Research, 2024</small></th><td class="p">Recruited by a provider</td><td class="y">Direct delivery</td><td class="y">Yes</td><td class="n">None found</td><td class="y">Yes</td></tr>
+<tr><th>Crowd-sourced downlink <a href="#s11">[11]</a><small>Research, 2025</small></th><td class="p">Phones of one service</td><td class="p">Through one service</td><td class="y">Encrypted payload</td><td class="y">Fetched on contact</td><td class="q">Open</td></tr>
+<tr><th>HTTP Proxy Service <a href="#s1">[1]</a><small>Standard, 2015</small></th><td class="q">Not defined</td><td class="y">Any URI</td><td class="n">No</td><td class="p">HTTP response only</td><td class="n">No</td></tr>
+<tr><th>IPv6 over BLE <a href="#s12">[12]</a><small>Standard, 2015</small></th><td class="q">Not defined</td><td class="y">Any IP host</td><td class="p">Upper layer needed</td><td class="p">While connected</td><td class="n">No</td></tr>
+<tr><th>Bitchat couriers <a href="#s13">[13]</a><small>Open source, active</small></th><td class="y">Yes</td><td class="n">No servers</td><td class="y">Yes</td><td class="y">Carried by phones</td><td class="y">Yes</td></tr>
+<tr class="me"><th>Courier<small>Draft, untested</small></th><td class="y">Specified</td><td class="y">Specified</td><td class="y">Specified</td><td class="y">Specified</td><td class="y">Specified</td></tr></tbody></table></div>
+<div class="two" style="margin-top:26px"><div><h3>Golioth Pouch</h3><p>Pouch is the closest product. It encrypts end to end, and its device and gateway code is open source. Each gateway forwards to one configured server, so a message carries no destination. It fits a fleet with one operator.</p>
+<h3>Nebula and crowd-sourced downlink</h3><p>In Nebula, phones deliver encrypted sensor data directly to each application server. A central provider handles certificates and payment. The 2025 study adds the way back: a phone that hears a device asks a service for waiting messages.</p></div>
+<div><h3>IPv6 over BLE</h3><p>With IPv6, the gateway would be an ordinary router. The standard dates from 2015 but is rarely used. Linux and RIOT maintain it. Zephyr removed it in 2024, after "a broken state for more than a year" <a href="#s14">[14]</a>. No system-level support was found in Android or iOS. It also needs a live connection.</p>
+<h3>Bluetooth IP Link</h3><p>The Bluetooth SIG has adopted a new protocol that carries IPv6 over BLE <a href="#s15">[15]</a>. Its text has not been assessed here. With support in phones and hubs, it could serve as a Bluetooth layer for Courier.</p></div></div></div></section>
+
+<section id="lessons"><div class="w"><h2>Earlier projects show what to copy and what to avoid</h2>
+<div class="three"><div><h3>Works in deployed systems</h3><ul><li>Rotating IDs against tracking, as in the finder networks of Apple and Google</li><li>Downlink as the reply to an uplink, as in LoRaWAN Class A</li><li>Short prefixes that select the home network, as in Helium and Packet Broker</li><li>Segmentation above GATT, as in Matter commissioning</li></ul></div>
+<div><h3>Promising, not proven at scale</h3><ul><li>Direct delivery from any gateway to many servers</li><li>Fetching waiting messages on contact with a device</li><li>EDHOC and OSCORE across changing gateways</li><li>Sealed messages carried by phones under a rotating tag</li></ul></div>
+<div><h3>Stopped or failed</h3><ul><li>Google ended Nearby Notifications in 2018 after a rise in spam <a href="#s17">[17]</a>.</li><li>AWS archived its Bluetooth relay for phones in 2023 <a href="#s18">[18]</a>.</li><li>Payment per packet led Helium users to send spam to themselves until a rule change in 2020 <a href="#s19">[19]</a>.</li></ul></div></div>
+<p style="margin-top:20px">The idea of an open Bluetooth gateway is not new. A Bluetooth standard <a href="#s1">[1]</a> and a research prototype <a href="#s2">[2]</a> let devices name their own destination in 2015. Neither combined it with end-to-end protection and later delivery. Every large relay network in this comparison has a central operator, router or registry. A fully open network still has to prove itself.</p></div></section>
+
+<section id="limits" class="mist"><div class="w"><h2>Known limits</h2>
+<p>Courier is a draft. Do not use it to protect real data. An experimental Rust implementation is in development, and nothing has been tested on real Bluetooth hardware.</p>
+<div class="two"><div><h3>Contacts are short</h3><p class="key">1.5 to 5.1 s</p><p>A 2025 study measured these mean times in range between phones and BLE devices. The medians are lower <a href="#s11">[11]</a>. A reply will often arrive only at the next encounter.</p>
+<h3>The new security parts need review</h3><p>The draft uses one OSCORE context per request, stores responses for duplicates, and deviates from EDHOC in one error case. No cryptographer has reviewed these parts.</p>
+<h3>Tracking is reduced, not removed</h3><p>The server name is visible to gateways. A server with few devices gives them little anonymity.</p></div>
+<div><h3>Someone has to run gateways</h3><p>Delivery depends on gateways near the device, and the protocol pays nobody. Community networks and gateway functions in existing apps and hubs are possible answers.</p>
+<h3>Phones are an open question</h3><p>iOS and Android restrict Bluetooth in the background. How well a phone works as a gateway has not been tested. The production format also needs a 16-bit ID that only a Bluetooth SIG member can obtain.</p>
+<h3>Patents have not been checked</h3><p>Patents on relaying BLE data through phones exist. Anyone who plans a product needs their own legal review.</p></div></div></div></section>
+
+<section id="join"><div class="w"><h2>Where contributions count most</h2>
+<p>The specification is open to change. Well-founded objections are as useful as code, above all before the format is frozen.</p>
+<div class="three"><div><h3>Cryptographers</h3><p>Review the context per request, the response cache and the EDHOC deviation. Show whether unchanged OSCORE is good enough. It is simpler, but lets gateways link messages.</p></div>
+<div><h3>Embedded developers</h3><p>Test the device side on real chips. Measure energy, memory and connection time. Check whether the framing on BLE can be simpler.</p></div>
+<div><h3>Mobile developers</h3><p>Find out what a gateway app can do in the background on iOS and Android.</p></div>
+<div><h3>Gateway operators</h3><p>Run a test gateway on a home hub or a Raspberry Pi. Report contact times and what you would need to leave it switched on.</p></div>
+<div><h3>Server developers</h3><p>Build a second, independent server from the specification alone. Each question that arises is a gap in the text.</p></div>
+<div><h3>Standards experts</h3><p>Help to align Courier with the IETF work on CoAP over GATT <a href="#s16">[16]</a> and with Bluetooth IP Link.</p></div></div>
+<h3>Start here</h3><p>The specification, the list of known issues and the source code belong to one repository: <a href="https://codeberg.org/fschuette/courier">codeberg.org/fschuette/courier</a>. Open an issue there with a question, a measurement or a counterexample.</p></div></section>
+
+<section id="sources" class="end"><div class="w"><h2>Sources and method</h2>
+<p>The comparison dates from December 2026. AI research agents read specifications, source code, papers and operator documentation, and central claims were checked again at their sources. No product was tested. "Not found" means not found in this study. Networks in the Chinese market could not be assessed. Corrections are welcome in the repository.</p>
+<ol class="src" id="src"></ol>
+<p style="margin-top:26px">Author: @fschuette.</p></div></section>
+<script>{
+const F=[["End-to-end protection","r","OSCORE. Courier fixes the rules for replay and freshness.","p"],["Key exchange","","EDHOC over ephemeral ECDH on P-256. Courier adds rules for handshakes that take hours.","p"],["Message format","","CoAP semantics and encoding.","r"],["Gateway to server","","HTTPS as transport and Web PKI certificates.","r"],["Rotating identifier","","Known from finder networks. Courier adapts it to many servers.","p"],["Framing on BLE","","Own frames with segmentation on top of GATT. The IETF draft for CoAP over GATT has expired and has no segmentation.","p"],["Finding the server","","DNS is reused. The compact hint in the advertisement is new.","n"],["Consent of the server","","Certificates are reused. The check before the first forward is new.","n"],["Sync and downlink delivery","","The exchange between gateway and server, and delivery through offline gateways.","n"],["Duplicates across gateways","","OSCORE rejects a replay. Returning the stored response is an extension.","n"],["Abuse control","","Limits for connections, caches and new servers without gateway accounts.","n"]],
+L={r:["Reuse",""],p:["Profile","pro"],n:["New","new"]};
+document.getElementById("fn").innerHTML=F.map(f=>`<div class="fn"><b>${f[0]}</b><span><span class="tag ${L[f[3]][1]}">${L[f[3]][0]}</span>${f[2]}</span></div>`).join("");
+const S=[["Bluetooth SIG, HTTP Proxy Service 1.0","https://www.bluetooth.com/specifications/specs/http-proxy-service-1-0/"],["Zachariah et al., The Internet of Things Has a Gateway Problem, HotMobile 2015","https://lab11.eecs.berkeley.edu/content/pubs/zachariah15gateway.pdf"],["RFC 8613, OSCORE","https://www.rfc-editor.org/rfc/rfc8613.txt"],["RFC 9528, EDHOC","https://www.rfc-editor.org/rfc/rfc9528.txt"],["Golioth Pouch, source code","https://github.com/golioth/pouch"],["Amazon Sidewalk, Security and Privacy Whitepaper, 2026","https://m.media-amazon.com/images/G/01/sidewalk/Amazon_Sidewalk_Security_and_Privacy_Whitepaper_October26Revision.pdf"],["Hubble Network, documentation","https://hubble.com/docs/llms-network.txt"],["Helium, LoRaWAN on Helium","https://docs.helium.com/iot/lorawan-on-helium.md"],["The Things Industries, Packet Broker","https://www.thethingsindustries.com/docs/concepts/packet-broker/"],["Watson et al., Nebula, IEEE S&P 2024","https://people.eecs.berkeley.edu/~raluca/NebulaCameraReady.pdf"],["Bellon et al., The Case for Crowd-Sourcing Communication to BLE-Only Devices, HotNets 2025","https://people.eecs.berkeley.edu/~prabal/pubs/papers/bellon25case-for.pdf"],["RFC 7668, IPv6 over Bluetooth Low Energy","https://www.rfc-editor.org/rfc/rfc7668.txt"],["Bitchat, whitepaper","https://raw.githubusercontent.com/permissionlesstech/bitchat/main/WHITEPAPER.md"],["Zephyr, issue 68629, removal of IPSP","https://github.com/zephyrproject-rtos/zephyr/issues/68629"],["Bluetooth SIG, IP Link Protocol 1.0","https://www.bluetooth.com/specifications/specs/ip-link-protocol/"],["IETF, CoAP over GATT, draft 00","https://datatracker.ietf.org/doc/draft-ietf-core-coap-over-gatt/"],["Google, Discontinuing support for Android Nearby Notifications, 2018","https://android-developers.googleblog.com/2018/10/discontinuing-support-for-android.html"],["AWS, FreeRTOS Bluetooth SDK for Android, archived","https://github.com/aws/amazon-freertos-ble-android-sdk"],["Jagtap et al., study of the Helium network, IMC 2021","https://cseweb.ucsd.edu/~schulman/docs/imc21-helium.pdf"]];
+document.getElementById("src").innerHTML=S.map((s,i)=>`<li id="s${i+1}"><a href="${s[1]}">${s[0].replace("&","&amp;")}</a></li>`).join("");
+}</script></body></html>
