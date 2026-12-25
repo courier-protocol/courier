@@ -10,7 +10,7 @@ use crate::store::{Db, DbFailed, Key, MemoryStore, Op, Store, Value};
 use crate::{
     AppResponse, Application, Config, Consent, DeviceId, DeviceStatus, DownlinkResult, Error,
     Identity, RequestHandle, SendOptions, Sighting, SourcePrefix, SyncReply, SyncRequest,
-    SyncResponse, UplinkHandle, UplinkReply, UplinkRequest,
+    SyncResponse, Tap, UplinkHandle, UplinkReply, UplinkRequest,
 };
 use courier_core::cbor::{CtlDown, CtlUp, HomeRecord};
 use courier_core::coap::{self, Body, BodyBuilder, Message};
@@ -261,6 +261,7 @@ pub struct Server<R: RngCore + CryptoRng, S: Store = MemoryStore> {
     rate: RateLimit,
     #[cfg(feature = "blob")]
     pub(crate) blobs: BTreeMap<[u8; 16], crate::blob::Blob>,
+    tap: Option<Box<dyn Tap>>,
 }
 
 impl<R: RngCore + CryptoRng> Server<R> {
@@ -293,6 +294,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             rate: RateLimit::default(),
             #[cfg(feature = "blob")]
             blobs: BTreeMap::new(),
+            tap: None,
         }
     }
 
@@ -842,8 +844,27 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
 
     // --- Sync ------------------------------------------------------------------------------
 
+    /// Installs or removes the observer. Returns the previous one.
+    pub fn set_tap(&mut self, tap: Option<Box<dyn Tap>>) -> Option<Box<dyn Tap>> {
+        std::mem::replace(&mut self.tap, tap)
+    }
+
     /// Handles the body of one sync request from `source` (Sections 6.2 to 6.6).
     pub fn sync<A: Application>(
+        &mut self,
+        now: Instant,
+        source: IpAddr,
+        body: &[u8],
+        app: &mut A,
+    ) -> SyncReply {
+        let reply = self.handle_sync(now, source, body, app);
+        if let Some(tap) = &mut self.tap {
+            tap.sync(now, source, body, &reply);
+        }
+        reply
+    }
+
+    fn handle_sync<A: Application>(
         &mut self,
         now: Instant,
         source: IpAddr,
@@ -1367,6 +1388,19 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
                 return Outcome::Done;
             }
             Err(_) => return Outcome::Done,
+        }
+        #[cfg(feature = "keylog")]
+        if let Some(tap) = &mut self.tap {
+            tap.context_set(
+                now,
+                &crate::KeyExport {
+                    message_1_hash: &session_key.message_1,
+                    device: &key,
+                    c_i: &handshake.c_i,
+                    c_r: &handshake.c_r,
+                    keys: &handshake.keys,
+                },
+            );
         }
         for (_, k) in &older {
             self.delete_session(key, k);

@@ -209,6 +209,27 @@ pub trait Application {
     fn sighting(&mut self, _now: Instant, _device: &DeviceId, _sighting: &Sighting) {}
 }
 
+/// Observer of a [`Server`]. For recording tools.
+pub trait Tap: Send {
+    /// One call of [`Server::sync`]: the body as received, and the reply.
+    fn sync(&mut self, now: Instant, source: IpAddr, body: &[u8], reply: &SyncReply);
+    /// SECRET. The server stored this context set.
+    #[cfg(feature = "keylog")]
+    fn context_set(&mut self, _now: Instant, _keys: &KeyExport<'_>) {}
+}
+
+/// SECRET. The keys of one context set (Section 8.4).
+#[cfg(feature = "keylog")]
+pub struct KeyExport<'a> {
+    /// SHA-256(`message_1`) of the handshake.
+    pub message_1_hash: &'a [u8; 32],
+    /// `kid_I` of the device.
+    pub device: &'a [u8],
+    pub c_i: &'a [u8],
+    pub c_r: &'a [u8],
+    pub keys: &'a courier_security::ContextSet,
+}
+
 /// State of a device on this server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceStatus {

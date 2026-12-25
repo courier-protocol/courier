@@ -3009,3 +3009,93 @@ fn default_limit_of_1000_pending_sessions_per_prefix() {
     // The oldest session ended: its message_1 creates a new session with another message_2.
     assert_ne!(w.up(first.0, &first.1).msg.unwrap(), m2);
 }
+
+// --- Observer -------------------------------------------------------------------------------
+
+type Seen<T> = std::sync::Arc<std::sync::Mutex<Vec<T>>>;
+/// `message_1_hash`; device, `C_I`, `C_R`; stored form of the keys.
+#[cfg(feature = "keylog")]
+type Keys = ([u8; 32], [Vec<u8>; 3], [u8; 56]);
+
+#[derive(Clone, Default)]
+struct Observer {
+    syncs: Seen<(Instant, IpAddr, Vec<u8>, SyncReply)>,
+    #[cfg(feature = "keylog")]
+    keys: Seen<Keys>,
+}
+
+impl Tap for Observer {
+    fn sync(&mut self, now: Instant, source: IpAddr, body: &[u8], reply: &SyncReply) {
+        let call = (now, source, body.to_vec(), reply.clone());
+        self.syncs.lock().unwrap().push(call);
+    }
+    #[cfg(feature = "keylog")]
+    fn context_set(&mut self, _: Instant, k: &crate::KeyExport<'_>) {
+        let ids = [k.device.to_vec(), k.c_i.to_vec(), k.c_r.to_vec()];
+        let keys = (*k.message_1_hash, ids, k.keys.to_bytes());
+        self.keys.lock().unwrap().push(keys);
+    }
+}
+
+#[test]
+fn the_observer_sees_every_reply() {
+    let mut w = World::with(|c| {
+        c.limits.sync_burst = 2;
+        c.limits.syncs_per_minute = 6;
+    });
+    let seen = Observer::default();
+    assert!(w.s.set_tap(Some(Box::new(seen.clone()))).is_none());
+    let good = SyncRequest::default().encode().unwrap();
+    let calls = [
+        (GW, good.clone()),
+        (GW, b"garbage".to_vec()),
+        (GW, good.clone()),
+        (GW2, vec![0; 65_537]),
+    ];
+    let replies = calls.clone().map(|(ip, body)| {
+        let ip = ip.parse().unwrap();
+        (T0, ip, body.clone(), w.s.sync(T0, ip, &body, &mut w.app))
+    });
+    assert!(matches!(replies[0].3, SyncReply::Ok(_)));
+    assert_eq!(replies[1].3, SyncReply::Rejected);
+    assert!(matches!(replies[2].3, SyncReply::Overloaded { .. }));
+    assert_eq!(replies[3].3, SyncReply::TooLarge);
+    assert_eq!(*seen.syncs.lock().unwrap(), replies);
+    assert!(w.s.set_tap(None).is_some());
+}
+
+#[cfg(feature = "keylog")]
+#[test]
+fn the_observer_gets_the_keys_of_each_stored_context_set() {
+    let mut w = World::new();
+    let seen = Observer::default();
+    w.s.set_tap(Some(Box::new(seen.clone())));
+    let mut d = Dev::new(1);
+    w.s.add_device(&d.cred).unwrap();
+
+    let (s, m2, request) = w.m2(&mut d);
+    let message = Message::parse(&request).unwrap();
+    let hash = sha256(transport::parse_message_1_body(message.code, &message.body).unwrap());
+    let (h, m3) = d.message_3(&s, &m2, &w.s.identity.cred_r.clone());
+    let combined = d.combined(&h, &m3);
+    let mut bad = combined.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    w.up(eid(1), &bad);
+    assert!(seen.keys.lock().unwrap().is_empty(), "nothing is stored");
+
+    let a = w.up(eid(1), &combined);
+    let ids = [d.id.0.clone(), h.c_i.to_vec(), h.c_r.to_vec()];
+    let first = [(hash, ids, h.keys.to_bytes())];
+    assert_eq!(*seen.keys.lock().unwrap(), first);
+    // A repeated request gets the stored response and gives no second report.
+    w.up(eid(2), &combined);
+    assert_eq!(seen.keys.lock().unwrap().len(), 1);
+
+    d.activate(w.now, &a.msg.unwrap());
+    w.control(&mut d);
+    w.key_update(&mut d);
+    let keys = seen.keys.lock().unwrap();
+    assert_eq!(keys.len(), 2, "the key update has its own keys");
+    assert_eq!(keys[1].1[0], d.id.0);
+    assert_ne!(keys[1].2, first[0].2);
+}

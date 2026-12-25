@@ -12,6 +12,9 @@ default = []
 # OPTIONAL parts of the specification.
 blob = []
 fw-update = ["blob", "courier-core/fw-update"]
+# SECRET DATA. Gives the keys of each new context set to the observer (`Tap`). For test servers
+# that write a key log. Never enable it in a product.
+keylog = []
 
 [dependencies]
 courier-core = { workspace = true, features = ["std"] }

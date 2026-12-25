@@ -223,6 +223,14 @@ pub enum Action {
     Net { id: RequestId, request: NetRequest },
 }
 
+/// Observer of a [`Gateway`]: each event that the machine handles, then each action that it
+/// returns for this event. For recording tools. The data holds no key (Section 2.2). It holds
+/// BLE addresses, EIDs, server names and messages.
+pub trait Tap: Send {
+    fn event(&mut self, now: Instant, event: &Event<'_>);
+    fn action(&mut self, now: Instant, action: &Action);
+}
+
 /// Name with a cached success of the consent check, for non-volatile memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedName {

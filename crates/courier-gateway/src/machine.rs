@@ -7,7 +7,7 @@ use crate::session::{Entry, FollowUp, Offered, Session, OFFERED_MAX};
 use crate::window::HourWindow;
 use crate::{
     Action, BleAddr, Config, ConnId, Event, NetError, NetRequest, NetResponse, NetResult,
-    RequestId, SavedDownlink, SavedName, SavedUplink, Snapshot,
+    RequestId, SavedDownlink, SavedName, SavedUplink, Snapshot, Tap,
 };
 use courier_core::adv::{self, AdvPayload, Profile};
 use courier_core::cbor::{Info, ServerName};
@@ -123,6 +123,7 @@ pub struct Gateway<R: RngCore> {
     next_request: u64,
     pub(crate) blobs: Blobs,
     housekeeping_at: Instant,
+    tap: Option<Box<dyn Tap>>,
 }
 
 impl<R: RngCore> Gateway<R> {
@@ -150,6 +151,7 @@ impl<R: RngCore> Gateway<R> {
             next_request: 0,
             blobs: Blobs::default(),
             housekeeping_at: Instant::ZERO,
+            tap: None,
         }
     }
 
@@ -161,9 +163,25 @@ impl<R: RngCore> Gateway<R> {
         &mut self.rng
     }
 
+    /// Installs or removes the observer. Returns the previous one.
+    pub fn set_tap(&mut self, tap: Option<Box<dyn Tap>>) -> Option<Box<dyn Tap>> {
+        std::mem::replace(&mut self.tap, tap)
+    }
+
     /// Handles one event and appends the resulting actions to `out`. A `now` before the time of
     /// an earlier event counts as the time of that event.
     pub fn handle(&mut self, now: Instant, event: Event<'_>, out: &mut Vec<Action>) {
+        if let Some(tap) = &mut self.tap {
+            tap.event(now, &event);
+        }
+        let old = out.len();
+        self.handle_event(now, event, out);
+        if let Some(tap) = &mut self.tap {
+            out[old..].iter().for_each(|a| tap.action(now, a));
+        }
+    }
+
+    fn handle_event(&mut self, now: Instant, event: Event<'_>, out: &mut Vec<Action>) {
         self.now = self.now.max(now);
         let now = self.now;
         self.cache.expire(now);

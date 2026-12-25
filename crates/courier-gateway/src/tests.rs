@@ -2435,3 +2435,44 @@ fn failed_name_with_the_same_hint_stops_connections_as_section_4_6_says() {
     r.hear(301, &genuine, eid(301), READY);
     assert_eq!(r.connects().len(), 1);
 }
+
+/// Writes one line per call.
+#[derive(Clone, Default)]
+struct Lines(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+impl Tap for Lines {
+    fn event(&mut self, now: Instant, e: &Event<'_>) {
+        let line = format!("{} event {e:?}", now.as_millis());
+        self.0.lock().unwrap().push(line);
+    }
+    fn action(&mut self, now: Instant, a: &Action) {
+        let line = format!("{} action {a:?}", now.as_millis());
+        self.0.lock().unwrap().push(line);
+    }
+}
+
+#[test]
+fn the_observer_sees_each_event_before_its_actions() {
+    let seen = Lines::default();
+    let mut r = Rig::new(Config::default());
+    assert!(r.g.set_tap(Some(Box::new(seen.clone()))).is_none());
+    r.ev(Event::Online(true));
+    r.hear(1, A, eid(1), READY);
+    // `out` still has the action of the event above. The observer does not see it again.
+    r.ev(Event::Tick);
+    r.open_info(1, &[(A, eid(1))]);
+    assert!(r.g.set_tap(None).is_some());
+    r.ev(Event::Tick);
+
+    let lines = std::mem::take(&mut *seen.0.lock().unwrap());
+    let find = |text: &str| {
+        let n = lines.iter().filter(|l| l.contains(text)).count();
+        assert_eq!(n, 1, "{text}: {lines:#?}");
+        lines.iter().position(|l| l.contains(text)).unwrap()
+    };
+    assert_eq!(lines[0], "1000000 event Online(true)");
+    let heard = find("event Advertisement");
+    assert_eq!(find("action Connect"), heard + 1);
+    assert!(find("event Connected") > heard + 1);
+    assert!(find("action Net") > find("event Frame"));
+    assert_eq!(find("event Tick"), heard + 2);
+}

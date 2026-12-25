@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 /// Offset between the clock of the world and the clock of the servers.
-const SERVER_EPOCH: Duration = Duration::from_hours(500_000);
+pub const SERVER_EPOCH: Duration = Duration::from_hours(500_000);
 /// Largest number of steps without progress of the time.
 const STEPS_PER_INSTANT: usize = 20_000;
 
@@ -662,7 +662,9 @@ impl World {
         let node = &mut self.gateways[gw];
         let saved = node.gw.snapshot(now);
         node.in_flight.clear();
+        let tap = node.gw.set_tap(None);
         node.gw = Gateway::new(node.config.clone(), r);
+        node.gw.set_tap(tap);
         node.gw.restore(now, saved, Duration::ZERO);
         let online = node.online;
         self.gateway_event(gw, courier_gateway::Event::Online(online));
@@ -692,7 +694,8 @@ impl World {
         self.servers[server].boots += 1;
         let r = self.party_rng(1, server, self.servers[server].boots);
         let node = &mut self.servers[server];
-        let old = node.server.take().expect("the server runs");
+        let mut old = node.server.take().expect("the server runs");
+        let tap = old.set_tap(None);
         let (config, identity) = (old.config().clone(), old.identity().clone());
         let store: MemoryStore = old.into_store();
         let new = if backup {
@@ -700,7 +703,9 @@ impl World {
         } else {
             Server::open(config, identity, r, store)
         };
-        node.server = Some(new.expect("a valid store"));
+        let mut new = new.expect("a valid store");
+        new.set_tap(tap);
+        node.server = Some(new);
     }
 
     // --- Attacks ------------------------------------------------------------------------------
