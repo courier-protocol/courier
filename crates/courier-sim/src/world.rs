@@ -197,6 +197,8 @@ struct Link {
     dev: usize,
     central: Central,
     quality: BleLink,
+    /// The gateway got `Event::Connected`.
+    ready: bool,
     /// End of the last transfer, per direction: from the device, to the device.
     free: [Instant; 2],
     arrival: [Instant; 2],
@@ -1042,6 +1044,7 @@ impl World {
                 dev,
                 central,
                 quality,
+                ready: false,
                 free: [self.now; 2],
                 arrival: [self.now; 2],
             },
@@ -1076,9 +1079,10 @@ impl World {
     }
 
     fn link_ready(&mut self, link: u64) {
-        let Some(l) = self.links.get(&link) else {
+        let Some(l) = self.links.get_mut(&link) else {
             return;
         };
+        l.ready = true;
         let (dev, mtu) = (l.dev, l.quality.att_mtu);
         if let Central::Gateway(gw) = l.central {
             let addr = address(dev, self.devices[dev].radio.address);
@@ -1130,8 +1134,10 @@ impl World {
         self.devices[l.dev].link = None;
         self.device_event(l.dev, courier_device::Event::Disconnected);
         if let Central::Gateway(gw) = l.central {
-            let conn = ConnId(link);
-            self.gateway_event(gw, courier_gateway::Event::Disconnected { conn });
+            if l.ready {
+                let conn = ConnId(link);
+                return self.gateway_event(gw, courier_gateway::Event::Disconnected { conn });
+            }
             // A connection that was not ready yet failed for the gateway.
             let addr = address(l.dev, self.devices[l.dev].radio.address);
             self.gateway_event(gw, courier_gateway::Event::ConnectFailed { addr });
