@@ -1,0 +1,13 @@
+/* Courier corporate design. Colours come from the logo; Seal is the counter-accent. */
+:root{
+  --night:#121a2b;      /* dark ground */
+  --dusk:#1f3148;       /* second dark ground */
+  --signal:#23cdcf;     /* lines and marks, on dark ground */
+  --signal-deep:#00747a;/* signal for text on white */
+  --seal:#ff6a4d;       /* the open part, the exception; fills and marks only */
+  --seal-deep:#b83219;  /* seal for text on white */
+  --mist:#e4f5f5;       /* light field */
+  --paper:#ffffff;
+  --font-display:"Homing","Hanken Grotesk",sans-serif;
+  --font-text:"Hanken Grotesk","Helvetica Neue",Arial,sans-serif;
+}

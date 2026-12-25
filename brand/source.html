@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Courier brand sheet</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600;700&display=swap">
+<style>
+@font-face{font-family:Homing;font-weight:400;src:url(@@REG@@) format("woff2")}@font-face{font-family:Homing;font-weight:500;src:url(@@BOLD@@) format("woff2")}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:#fff;color:#121a2b;font:16px/1.55 "Hanken Grotesk",Arial,sans-serif}.w{max-width:1120px;margin:auto;padding:0 24px}
+h1,h2,.d{font-family:Homing,sans-serif;font-weight:500;letter-spacing:-.015em;line-height:1.1}h2{font-size:30px;margin:0 0 18px}section{padding:52px 0}p{max-width:66ch}
+header{background:#121a2b;color:#fff;padding:48px 0}header .w{display:flex;gap:28px;align-items:center;flex-wrap:wrap}header img{width:138px;border-radius:28px}h1{font-size:clamp(48px,9vw,96px);margin:0}
+.c{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr))}.c div{padding:88px 14px 14px;font-size:14px;line-height:1.4}.c b{display:block;font:500 19px Homing}
+.a{font-family:Homing;font-size:clamp(26px,4.6vw,46px);line-height:1.25;overflow-wrap:anywhere}.m{background:#e4f5f5}.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px 44px}
+</style></head><body>
+<header><div class="w"><img src="@@LOGO@@" alt="Courier logo: a carrier pigeon with signal arcs"><h1>Courier</h1></div></header>
+<section><div class="w"><h2>Colours</h2><p>Night, Dusk and Signal come from the logo. Seal is the counter-accent. It marks the sealed message, the open part and the exception.</p>
+<div class="c"><div style="background:#121a2b;color:#fff"><b>Night</b>#121A2B<br>dark ground, text</div><div style="background:#1f3148;color:#fff"><b>Dusk</b>#1F3148<br>second dark ground</div><div style="background:#23cdcf"><b>Signal</b>#23CDCF<br>lines on dark</div><div style="background:#00747a;color:#fff"><b>Signal deep</b>#00747A<br>text on white, 5.6:1</div><div style="background:#ff6a4d"><b>Seal</b>#FF6A4D<br>marks and fills</div><div style="background:#b83219;color:#fff"><b>Seal deep</b>#B83219<br>text on white, 6.0:1</div><div style="background:#e4f5f5"><b>Mist</b>#E4F5F5<br>light field</div></div></div></section>
+<section class="m"><div class="w"><h2>Homing, the display typeface</h2><p>Homing is drawn for Courier and named after the homing pigeon in the logo. Elliptical bowls and wide round capitals give it a calm, precise look. Horizontal strokes are thinner than vertical ones. Straight cut ends, square dots and the slashed zero come from technical lettering.</p>
+<div class="a">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 äöüß ÄÖÜ &amp;%→</div><div class="a" style="font-weight:500">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 äöüß ÄÖÜ &amp;%→</div></div></section>
+<section><div class="w"><h2>Use</h2><div class="two"><div><p><b>Titles:</b> Homing Medium, 19 px and larger, sentence case, line height 1.1.</p><p><b>Text:</b> Hanken Grotesk (Google Fonts), 16 px, line height 1.55. Homing is not made for running text.</p></div><div><p><b>Signal and Seal</b> are too light for text on white. Use the deep versions there.</p><p><b>Diagrams:</b> rounded boxes, square connection points, solid lines for live links, dotted lines for later delivery, Seal for sealed messages.</p></div></div>
+<p>Files: <code>brand/tokens.css</code>, <code>brand/fonts/Homing-Regular</code> and <code>Homing-Medium</code> as TTF and WOFF2, <code>brand/fonts/build.py</code>.</p></div></section></body></html>
