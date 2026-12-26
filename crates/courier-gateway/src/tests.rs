@@ -1551,20 +1551,94 @@ fn a_stale_position_is_not_sent() {
 }
 
 #[test]
-fn a_later_advertisement_ends_an_old_position() {
+fn an_offline_pickup_keeps_its_position_and_its_time() {
     let mut r = Rig::with_config(phone(&[]), &[A]);
     r.ev(Event::Online(false));
     let c = r.open(1, A, eid(1));
     r.close(c);
+    assert!(r.g.take_position_request());
     r.ev(Event::Position(Some(fix(HERE, 0))));
-    assert!(!r.g.wants_position());
-    r.ms(31_000);
-    r.hear(1, A, eid(1), IDLE);
-    assert!(r.g.wants_position());
+    // The product stays near. The position belongs to the last reception within its 30 s.
+    for _ in 0..3600 {
+        r.ms(1000);
+        r.hear(1, A, eid(1), IDLE);
+        assert!(!r.g.take_position_request());
+    }
     r.ev(Event::Online(true));
-    let (_, body) = r.sync(A);
+    let (id, body) = r.sync(A);
     assert_eq!(body.sightings.len(), 1);
+    assert_eq!(body.sightings[0].location, Some(HERE_COARSE));
+    assert_eq!(body.sightings[0].age, Some(3570));
+    r.ok(id, SyncResponse::default());
+    // The server did not get the last reception yet. It has no position.
+    r.hear(1, A, eid(1), IDLE);
+    r.ms(2000);
+    let (id, body) = r.sync(A);
     assert_eq!(body.sightings[0].location, None);
+    assert_eq!(body.sightings[0].age, Some(2));
+    r.ok(id, SyncResponse::default());
+    r.hear(1, A, eid(1), IDLE);
+    r.ms(60_000);
+    assert_eq!(r.net(), []);
+}
+
+#[test]
+fn one_position_request_per_session() {
+    // Heard each second for an hour. The app gives a position, none, or no answer.
+    for answer in [Some(Some(fix(HERE, 0))), Some(None), None] {
+        let mut r = Rig::with_config(phone(&[]), &[A]);
+        r.ev(Event::Online(false));
+        let mut asked = 0;
+        for s in 0..3600 {
+            if s % 1200 == 0 {
+                let c = r.open(1, A, eid(1));
+                r.close(c);
+            }
+            r.hear(1, A, eid(1), IDLE);
+            if r.g.take_position_request() {
+                asked += 1;
+                answer.into_iter().for_each(|p| r.ev(Event::Position(p)));
+            }
+            r.ms(1000);
+        }
+        assert_eq!(asked, 3, "{answer:?}");
+    }
+}
+
+#[test]
+fn each_server_of_a_device_gets_the_position_of_the_pickup() {
+    // The gateway connects after the first advertisement. The EID for A was not heard yet.
+    let mut r = Rig::with_config(phone(&[A]), &[A, B]);
+    r.hear(1, B, eid(2), READY);
+    let c = r.open_info(1, &[(A, eid(1)), (B, eid(2))]);
+    r.close(c);
+    assert!(r.g.take_position_request());
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    let mut got = vec![];
+    for _ in 0..600 {
+        for (id, q) in r.net() {
+            let NetRequest::Sync { name, body } = q else {
+                panic!()
+            };
+            got.extend(
+                body.sightings
+                    .iter()
+                    .map(|s| (name.clone(), s.rssi, s.location)),
+            );
+            r.ok(id, SyncResponse::default());
+        }
+        r.ms(1000);
+        r.hear(1, A, eid(1), IDLE);
+        r.hear(1, B, eid(2), IDLE);
+        assert!(!r.g.take_position_request());
+    }
+    assert_eq!(
+        got,
+        [
+            (name(A), Some(-60), Some(HERE)),
+            (name(B), Some(-60), Some(HERE_COARSE))
+        ]
+    );
 }
 
 #[test]
@@ -1716,11 +1790,16 @@ fn wants_position_only_when_a_location_is_owed() {
     assert!(!r.g.wants_position(), "after 30 s");
     r.net();
     r.hear(1, A, eid(1), IDLE);
+    assert!(!r.g.wants_position(), "heard again without a session");
+    r.ms(60_000);
+    let c = r.open(1, A, eid(1));
+    r.close(c);
     assert!(r.g.wants_position());
     r.ev(Event::Position(Some(fix(HERE, 0))));
     assert!(!r.g.wants_position(), "located");
-    r.ms(31_000);
-    r.hear(1, A, eid(1), IDLE);
+    r.net();
+    r.ms(61_000);
+    r.open(1, A, eid(1));
     assert!(!r.g.wants_position(), "located before");
 }
 

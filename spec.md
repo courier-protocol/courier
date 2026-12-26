@@ -1157,6 +1157,11 @@ A gateway sends a sync to a server in these cases:
 - It comes online after it was offline.
 - It wants downlinks to carry before it goes offline.
 
+An EID that the gateway read from `info` counts as heard at the time of
+the session, also if the gateway did not receive its advertisement. The
+other entries of the device then get the same location and RSSI as the
+advertised one.
+
 A gateway SHOULD keep the connection to a server open while devices of
 this server are in range. A new connection costs a DNS lookup and
 several round trips. [HOTNETS25] measured with one stationary or
@@ -1207,7 +1212,8 @@ msg      = bstr .size (4..1152)
 ```
 
 The gateway sends one sighting per EID and server, with the most recent
-values. It omits the sighting of an EID for which the request contains
+values. The one exception is a location that waited for the sync (see
+below). It omits the sighting of an EID for which the request contains
 an uplink, unless the sighting has a location.
 
 `age` needs no correct clock in the gateway. The server treats `age`,
@@ -1237,11 +1243,21 @@ to a server that its operator did not select by name. It SHOULD offer
 for selection only servers to which it forwarded an uplink.
 
 A gateway that moves adds a location only if it measured the position at
-most 30 s before or after it received the EID for the last time. `age`
-is then also the age of the location. Without such a position the
-gateway sends the sighting without a location. It MUST NOT send an older
-position in its place. This rule does not apply to a gateway at a fixed
-place whose operator configured the position.
+most 30 s before or after it received the EID. `age` and RSSI MUST then
+be those of this reception, so `age` is also the age of the location.
+Without such a position the gateway sends the sighting without a
+location. It MUST NOT send an older position in its place. This rule does
+not apply to a gateway at a fixed place whose operator configured the
+position.
+
+A gateway can receive the EID again before the sync, for example while
+it is offline, and have no position for this later reception. It then
+MAY send the sighting of the last reception with a location, if the
+server got no location for this EID yet. The interval of key 3 begins at
+this reception, so that the server also gets the later one.
+
+A gateway on a personal device SHOULD measure its position at most once
+per session.
 
 The accuracy is the radius in metres that the positioning system of the
 gateway states. It does not include the distance between gateway and

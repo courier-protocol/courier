@@ -72,6 +72,14 @@ impl Position {
     }
 }
 
+/// A position together with the reception of the EID that it belongs to.
+#[derive(Clone, Copy)]
+struct Attached {
+    position: Position,
+    received: Instant,
+    rssi: Option<i16>,
+}
+
 /// Precision of the location for one server (Section 6.3).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Precision {
@@ -86,12 +94,32 @@ struct Heard {
     hint: [u8; 4],
     last_seen: Instant,
     rssi: Option<i16>,
-    position: Option<Position>,
+    /// The latest reception with a position. A later reception without one does not change it.
+    attached: Option<Attached>,
+    /// A session read `info`, and nobody asked for a position since. It is of use until this time.
+    ask_until: Option<Instant>,
     /// Names that the gateway read from the `info` of the device with this EID. Only these
     /// servers get RSSI and location (Section 6.2).
     info_names: Vec<ServerName>,
     /// EID as in `info`, if a session read it.
     info_eid: Option<Eid>,
+}
+
+impl Heard {
+    /// Connects a position with the last reception. `None` keeps an earlier one.
+    fn attach(&mut self, position: Option<Position>) {
+        if let Some(position) = position {
+            self.attached = Some(Attached {
+                position,
+                received: self.last_seen,
+                rssi: self.rssi,
+            });
+        }
+    }
+
+    fn is_attached_to_last(&self) -> bool {
+        self.attached.is_some_and(|a| a.received == self.last_seen)
+    }
 }
 
 struct Attempt {
@@ -485,19 +513,22 @@ impl<R: RngCore> Gateway<R> {
                 self.forget_eid(&old);
             }
         }
-        let position = self.position;
+        let position = self
+            .position
+            .filter(|p| p.fits(now, self.config.location_max_age));
         let h = self.heard.entry(eid).or_insert_with(|| Heard {
             profile,
             hint,
             last_seen: now,
             rssi,
-            position,
+            attached: None,
+            ask_until: None,
             info_names: Vec::new(),
             info_eid: None,
         });
         h.last_seen = now;
         h.rssi = rssi;
-        h.position = position;
+        h.attach(position);
         self.owe_location(&eid, now, SYNC_SIGHTING_COLLECT);
     }
 
@@ -514,16 +545,18 @@ impl<R: RngCore> Gateway<R> {
         }
     }
 
-    /// Location that a sighting of this EID carries to this server.
-    fn location_for(&self, eid: &Eid, name: &ServerName) -> Option<Location> {
+    /// Reception and location that a sighting of this EID carries to this server. The location of
+    /// an earlier reception goes only to a server that got none for this EID.
+    fn location_for(&self, eid: &Eid, name: &ServerName) -> Option<(Attached, Location)> {
         let h = self.heard.get(eid)?;
-        let p = h
-            .position
-            .filter(|p| p.fits(h.last_seen, self.config.location_max_age))?;
+        let a = h
+            .attached
+            .filter(|_| h.is_attached_to_last() || self.unlocated(eid, name))?;
         if !h.info_names.contains(name) {
             return None;
         }
-        usable_location(p.location, self.precision(name))
+        let location = usable_location(a.position.location, self.precision(name))?;
+        Some((a, location))
     }
 
     /// The server got no location for this EID yet, and a location can go to it.
@@ -549,14 +582,15 @@ impl<R: RngCore> Gateway<R> {
     fn on_position(&mut self, fix: Option<Fix>, now: Instant) {
         self.position = fix.map(|f| Position::new(f, now));
         let Some(p) = self.position else {
-            self.heard.values_mut().for_each(|h| h.position = None);
+            self.heard.values_mut().for_each(|h| h.attached = None);
             return;
         };
         let max = self.config.location_max_age;
         let mut near = Vec::new();
         for (eid, h) in &mut self.heard {
             if p.fits(h.last_seen, max) {
-                h.position = Some(p);
+                h.attach(Some(p));
+                h.ask_until = None;
                 near.push(*eid);
             }
         }
@@ -565,18 +599,26 @@ impl<R: RngCore> Gateway<R> {
         }
     }
 
-    /// True if a position measured now would add a location to a sighting that is owed.
-    pub fn wants_position(&self) -> bool {
+    /// True if a position measured now would add a location to a sighting that is owed. The
+    /// machine asks once per session: the driver MUST read one position now.
+    pub fn take_position_request(&mut self) -> bool {
+        let wanted = self.wants_position();
+        if wanted {
+            // The position serves all devices whose session was just now.
+            self.heard.values_mut().for_each(|h| h.ask_until = None);
+        }
+        wanted
+    }
+
+    pub(crate) fn wants_position(&self) -> bool {
         let Some(max) = self.config.location_max_age else {
             return false;
         };
-        self.config.send_location
-            && self.heard.iter().any(|(eid, h)| {
-                self.now.since(h.last_seen) <= max
-                    && h.info_names
-                        .iter()
-                        .any(|n| self.unlocated(eid, n) && self.location_for(eid, n).is_none())
-            })
+        self.heard.iter().any(|(eid, h)| {
+            h.ask_until.is_some_and(|t| self.now <= t)
+                && self.now.since(h.last_seen) <= max
+                && h.info_names.iter().any(|n| self.unlocated(eid, n))
+        })
     }
 
     fn forget_eid(&mut self, eid: &Eid) {
@@ -977,8 +1019,14 @@ impl<R: RngCore> Gateway<R> {
             .collect();
         s.max_msg = (info.max_msg as usize).min(MSG_MAX);
         s.dirty = true;
+        let (advertised, profile) = (s.eid, s.profile);
         s.ack(num, now, out);
-        for e in s.entries.clone() {
+        let entries = s.entries.clone();
+        // The scanner heard at most the EID of one entry. The session shows that the device with
+        // all entries is here, so the signal strength of the advertisement belongs to each one.
+        let rssi = wake.unwrap_or_else(|| self.heard.get(&advertised).and_then(|h| h.rssi));
+        let max_age = self.config.location_max_age;
+        for e in entries {
             let hint = e.name.hint();
             if !self.known_hints.contains_key(&hint) && self.known_hints.len() >= KNOWN_HINTS_MAX {
                 let old = self
@@ -989,14 +1037,17 @@ impl<R: RngCore> Gateway<R> {
                 old.map(|h| self.known_hints.remove(&h));
             }
             self.known_hints.insert(hint, now);
-            if let Some(rssi) = wake {
-                self.hear(e.adv_eid, Profile::L, hint, rssi, now);
+            if wake.is_some() || e.adv_eid != advertised {
+                self.hear(e.adv_eid, profile, hint, rssi, now);
             }
             if let Some(h) = self.heard.get_mut(&e.adv_eid) {
                 if !h.info_names.contains(&e.name) && h.info_names.len() < INFO_ENTRIES_MAX {
                     h.info_names.push(e.name.clone());
                 }
                 h.info_eid = Some(e.eid);
+                h.ask_until = max_age
+                    .filter(|_| !h.is_attached_to_last())
+                    .map(|m| now.plus(m));
             }
             if self.ensure_server(&e.name, now) {
                 if let Some(s) = self.servers.get_mut(&e.name) {
@@ -1332,18 +1383,25 @@ impl<R: RngCore> Gateway<R> {
             ..SyncRequest::default()
         };
         let mut located = Vec::new();
+        let mut reported = Vec::new();
         for eid in &sightings {
             let Some(h) = self.heard.get(eid) else {
                 continue;
             };
             let from_info = h.info_names.contains(name);
             let location = self.location_for(eid, name);
+            let (received, rssi) =
+                location.map_or((h.last_seen, h.rssi), |(a, _)| (a.received, a.rssi));
             located.extend(location.map(|_| *eid));
+            // After the location of an earlier reception the server still needs the last one. The
+            // interval then begins at the earlier reception.
+            let last = received == h.last_seen;
+            reported.push((*eid, if last { now } else { received }));
             body.sightings.push(Sighting {
                 eid: *eid,
-                age: Some(secs(now.since(h.last_seen))),
-                rssi: h.rssi.filter(|_| from_info),
-                location,
+                age: Some(secs(now.since(received))),
+                rssi: rssi.filter(|_| from_info),
+                location: location.map(|(_, l)| l),
             });
         }
         let id = self.new_request(
@@ -1370,8 +1428,8 @@ impl<R: RngCore> Gateway<R> {
         let s = self.servers.get_mut(name)?;
         s.in_flight += 1;
         s.last_used = now;
-        for eid in &sightings {
-            s.reported(*eid, now);
+        for (eid, at) in reported {
+            s.reported(eid, at);
         }
         for eid in &located {
             s.sightings.entry(*eid).or_default().located = true;
@@ -1389,7 +1447,8 @@ impl<R: RngCore> Gateway<R> {
             });
             // The request is evidence of this EID for the server, like a sighting.
             for eid in [u.eid, u.eid.truncated()] {
-                if self.heard.contains_key(&eid) && !waiting.contains(&eid) {
+                let has = waiting.contains(&eid) || sightings.contains(&eid);
+                if self.heard.contains_key(&eid) && !has {
                     s.reported(eid, now);
                 }
             }

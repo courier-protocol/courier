@@ -968,7 +968,7 @@ Location: §6.2, §6.3, §8.9.
 
 A gateway sets the precision of its location for each server. It sends a
 location only if it measured the position at most 30 s before or after it
-received the EID. The rules are specified and implemented in
+received the EID. It measures at most once per session. The rules are specified and implemented in
 courier-gateway. They are not measured with a phone.
 
 The rule of 30 s permits an error. A gateway in a vehicle moves several
