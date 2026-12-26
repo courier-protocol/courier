@@ -1312,7 +1312,7 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
             let _ = sets.push(a);
         }
         // Profile S has the UUID list in every advertisement.
-        if wake && connectable && self.config.profile == Profile::L {
+        if wake && connectable && self.claim.is_none() && self.config.profile == Profile::L {
             let mut data = [0; 31];
             let len = adv::encode_wake(&mut data) as u8;
             let _ = sets.push(Advertising {

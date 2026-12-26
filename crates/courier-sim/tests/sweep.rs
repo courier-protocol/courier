@@ -37,5 +37,5 @@ fn the_same_seed_gives_the_same_run() {
 /// device gets its keys with the next handshake after 72 h. See `courier_sim::sweep::run`.
 #[test]
 fn first_handshake_after_three_failed_deliveries() {
-    assert_eq!(run(100_169).late_handshakes, 1);
+    assert_eq!(run(104_584).late_handshakes, 1);
 }

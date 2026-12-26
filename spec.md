@@ -389,9 +389,29 @@ octet 1-3    hint[0..2]
 octet 4-9    eid[0..5]
 ```
 
-Profile L has no UUID list. It is not specified for scanning in the
-background on iOS. Its 6-byte EID is too short for a product
-(Section 8.9). Profile L MUST NOT be used in a product.
+The advertisement of Profile L has no space for a UUID list. iOS filters
+by this list while the app of a gateway is in the background. A device
+with Profile L therefore also sends the **wake advertisement**:
+
+```
+AD structure             Bytes   Content
+Flags (0x01)             3       02 01 06
+128-bit UUID list (0x07) 18      11 07 <uuid128, little-endian>
+Total                    21 of 31
+```
+
+The device MUST send it only while all of these conditions are true:
+
+- An uplink of at least one advertised entry is QUEUED.
+- The device is connectable.
+- The local claim window is closed.
+
+The wake advertisement alternates with the advertisements of the entries
+and has the same address and interval. It has no payload and thus no
+identifier of the device. Section 4.6 has the rules for gateways.
+
+The 6-byte EID of Profile L is too short for a product (Section 8.9).
+Profile L MUST NOT be used in a product.
 
 The flags octet:
 
@@ -468,7 +488,9 @@ before the connection. It MAY omit other entries that have no uplink to
 offer. The entry index is valid for this session only. The gateway MUST
 check that one entry matches the advertised hint and EID. On a mismatch
 the gateway MUST disconnect and MUST discard what it received in this
-session.
+session. After a wake advertisement (Section 4.1) the gateway has no
+advertised hint and EID. It then omits this check and takes the hint and
+the EID from `info`.
 
 #### 4.3. Frames
 
@@ -752,6 +774,18 @@ one of these conditions is true:
 
 A gateway MUST NOT connect while the `CLAIM` flag is set, unless it is a
 tool for the local claim (Section 8.7).
+
+A gateway that does not receive the payload of an advertisement, for
+example a phone in the background, MAY connect after a wake
+advertisement (Section 4.1). It cannot apply the conditions above. These
+rules apply instead:
+
+- The hold-down applies to the address of the device.
+- After 6 sessions within one hour in which the gateway accepted no
+  uplink, the gateway MUST NOT connect after a wake advertisement until
+  fewer than 6 such sessions are in the last hour.
+
+A gateway that receives the payload MUST ignore the wake advertisement.
 
 A gateway that holds a downlink without the `wake` flag delivers it when
 it connects for another reason.
@@ -2316,6 +2350,8 @@ Profile S, 24 bytes:
   020106 0303ffff 1016ffff 21 7f263fb8 1b9c42e8442dce4d
 Profile L, 31 bytes:
   020106 1b21 828981e8c95230b78a41d2b65a9516c6 21 7f263f 1b9c42e8442d
+Wake advertisement, 21 bytes:
+  020106 1107 828981e8c95230b78a41d2b65a9516c6
 ```
 
 **GATT and gateway interface:**
