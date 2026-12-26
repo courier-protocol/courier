@@ -434,7 +434,13 @@ fn life_cycle_through_the_c_interface() {
     // The device advertises for the handshake and wants a tick.
     let adv = ADV.lock().unwrap().clone();
     assert!(!adv.is_empty());
-    assert!(adv.iter().all(|a| a.len == 31 && a.interval_us > 0));
+    assert!(adv.iter().all(|a| a.interval_us > 0));
+    // The entry with its payload, and the wake advertisement while an uplink waits.
+    let wake = courier_core::adv::WAKE_LEN;
+    assert!(adv
+        .iter()
+        .all(|a| a.len == 31 || usize::from(a.len) == wake));
+    assert!(adv.iter().any(|a| a.len == 31));
     let mut deadline = 0u64;
     assert_eq!(unsafe { courier_rs_next_deadline(&mut deadline) }, 1);
     assert!(deadline >= 30);

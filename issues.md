@@ -946,7 +946,7 @@ must support Bluetooth 6.0.
 Proposal: Build the profile with two nRF54L15 boards first. Then test a
 phone with Channel Sounding as the gateway.
 
-### R-16 Phones cannot find Profile L in the background (solved for iOS)
+### R-16 Phones cannot find Profile L in the background (P1, solution under test)
 
 Location: §4.1, §4.6.
 
@@ -955,8 +955,9 @@ background. A device with a QUEUED uplink now also sends the wake
 advertisement, which has only this list. The gateway reads the entries from
 the info message after the connection.
 
-Measured on 2026-12-26 with an iPhone 14 Pro and a Thingy:53: a locked
-phone carried all measurements of the device, with one session per minute.
+First observation on 2026-12-26 with an iPhone 14 Pro and a Thingy:53: with
+the app in the background the phone carried all measurements for ten
+minutes. A development connection to the phone was active in this time.
 
-Open: other phone models, a phone that moves past a device, several devices
+Open: a locked phone without a development connection, the delay, other phone models, a phone that moves past a device, several devices
 at the same time, and a new start of the app by the system.
