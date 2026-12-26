@@ -78,7 +78,7 @@ The samples also have an open console for tests. A person at this console can
 connect a new device to a wrong server. The sample for firmware updates of the
 Dovecave SDK has a variant that removes the console and locks the access for a debugger. This lock
 was not tested on hardware.
-[Security of the library](../../courier-zephyr/docs/security.md) has the details
+[Security of the library](https://github.com/courier-protocol/courier-zephyr/blob/main/docs/security.md) has the details
 for the device.
 
 A copied device endangers only itself, because each device has its own key. It

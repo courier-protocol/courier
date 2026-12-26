@@ -29,7 +29,7 @@ The images for the nRF54L15 build, but nobody ran them on this chip.
 A *trace* is the list of functions that were active at a crash. On the Thingy:53
 some kinds of a crash gave less than this. A restart by the watchdog has no
 trace, and a trace ends after 16 addresses.
-[Diagnostics](../../dovecave-zephyr-sdk/docs/diagnostics.md) has the results for
+[Diagnostics](https://github.com/dovecave-io/dovecave-zephyr-sdk/blob/main/docs/diagnostics.md) has the results for
 each kind.
 
 Nobody has measured how many devices one gateway can serve, or how Courier
@@ -129,7 +129,7 @@ delete an older message. When a message expires, the application gets the result
 
 There is one gap. After a restart of the device, the application does not get the
 results of older messages. The sample
-[telemetry](../../courier-zephyr/samples/telemetry/README.md) shows the first
+[telemetry](https://github.com/courier-protocol/courier-zephyr/blob/main/samples/telemetry/README.md) shows the first
 point, but it keeps its values only in the RAM.
 
 ## Known problems
@@ -204,6 +204,6 @@ If you find a result that this page does not have, report it with the board, the
 gateway and the distance. The public repository is
 [on GitHub](https://github.com/courier-protocol/courier).
 
-Do not write the details of a security problem into a public issue. The project
-has not published an address for private reports yet. Ask the maintainers for one
-first, and do not mention the problem itself in this question.
+Do not write the details of a security problem into a public issue. Follow the
+[security policy](https://github.com/courier-protocol/.github/blob/main/SECURITY.md).
+It explains how to send a private report.

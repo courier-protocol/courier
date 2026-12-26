@@ -25,9 +25,7 @@ If you want only an impression, read the introduction and do the first run. If
 you must decide whether Courier suits a product, read the pages 6, 8 and 9 too.
 
 The programs are in the directory `crates/`. The software for devices, the
-Courier library for Zephyr, is a second repository and has no public address yet.
-Without it you can do the [first run](first-run.md), but not the steps that need
-the library.
+Courier library for Zephyr, is a [second repository](https://github.com/courier-protocol/courier-zephyr).
 
 ## Reference
 
@@ -41,15 +39,5 @@ subject. The [glossary](glossary.md) explains the terms that they use most.
 | [`ARCHITECTURE.md`](../ARCHITECTURE.md) | The Rust implementation: crates, interfaces, known gaps |
 | [`issues.md`](../issues.md) | Open issues of the specification, in section R |
 | [`zephyr.md`](zephyr.md) | Design of the Zephyr device software, a record of 2026-12-23. Its paths name files that are now in other repositories. Where its state differs from the pages above, the pages above are correct. |
-| [Courier library for Zephyr](../../courier-zephyr/README.md) | Guides, samples and interface for the device. No public address yet. |
-| [Dovecave SDK](../../dovecave-zephyr-sdk/README.md) | Firmware update with MCUboot, crash reports and the connection to the server Dovecave, on top of the library. No public address yet. |
-
-The library and the SDK are repositories of their own. If you have copies of
-them, put all repositories into the same directory. Then the links work:
-
-```
-courier-ws/
-  courier/               this repository
-  courier-zephyr/        the library
-  dovecave-zephyr-sdk/   the SDK, for updates and crash reports
-```
+| [Courier library for Zephyr](https://github.com/courier-protocol/courier-zephyr) | Guides, samples and interface for the device. |
+| [Dovecave SDK](https://github.com/dovecave-io/dovecave-zephyr-sdk) | Firmware update with MCUboot, crash reports and the connection to the server Dovecave, on top of the library. |

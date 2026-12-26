@@ -1,62 +1,106 @@
-<h1><img src="logo.png" alt="Courier logo" width="64"> Courier</h1>
+<p align="center">
+  <img src=".github/assets/banner.png" alt="Courier" width="100%">
+</p>
 
-Courier brings the messages of a battery-powered Bluetooth device to a server
-on the internet. The device needs no internet connection of its own. Any
-computer near it that has Bluetooth and an internet connection can carry the
-messages. This computer is the gateway.
+<p align="center">
+  <a href="docs/introduction.md">Introduction</a>
+  · <a href="docs/first-run.md">First run</a>
+  · <a href="docs/README.md">Documentation</a>
+  · <a href="spec.md">Specification</a>
+  · <a href="whitepaper/courier-whitepaper.pdf">Whitepaper</a>
+</p>
 
+<p align="center">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-00747a" alt="License: Apache-2.0">
+  <img src="https://img.shields.io/badge/status-alpha-b83219" alt="Status: alpha">
+  <img src="https://img.shields.io/badge/Rust-1.88%2B-1f3148" alt="Rust 1.88 or newer">
+</p>
+
+Courier is an open protocol. It brings the messages of a battery-powered
+Bluetooth device to a server on the internet. The device does not need an
+internet connection of its own. Any gateway near the device can carry the
+messages: a phone, a computer or a small box on the wall.
+
+```mermaid
+flowchart LR
+    D[Device] <-->|Bluetooth LE| G[Any gateway]
+    G <-->|HTTPS| S[Your server]
+    D <-. encrypted from end to end .-> S
 ```
-+--------+   Bluetooth    +---------+     HTTPS      +--------+
-| Device | <------------> | Gateway | <------------> | Server |
-+--------+                +---------+                +--------+
-    |                                                     |
-    |<----------- encrypted from end to end ------------->|
-```
 
-The gateway needs no trust, because the device encrypts each message for its
-server. A gateway cannot read, change or forge a message.
+The device encrypts each message for its server. A gateway cannot read, change
+or forge a message, so you do not have to trust it.
 
-If this is new to you, read the [documentation](docs/README.md). It starts with
-the [problem and the idea](docs/introduction.md) and has a
-[first run](docs/first-run.md) that needs no hardware. The rest of this page is
-for readers who know the terms. In these terms, Courier carries CoAP messages
-([RFC 7252](https://www.rfc-editor.org/rfc/rfc7252)) with OSCORE protection over
-Bluetooth Low Energy GATT and HTTPS. EDHOC makes the keys. The
-[glossary](docs/glossary.md) explains each of them.
+> [!WARNING]
+> Courier is alpha software, and the specification is a draft. No independent
+> expert examined its cryptography. Do not use it to protect real data.
 
-## Status
+## Features
 
-Alpha. The protocol specification is a draft and can change.
+- **End-to-end encryption.** The device and the server make the keys with EDHOC
+  ([RFC 9528](https://www.rfc-editor.org/rfc/rfc9528)). OSCORE
+  ([RFC 8613](https://www.rfc-editor.org/rfc/rfc8613)) protects each CoAP message.
+- **Any gateway.** A device does not have to know a gateway, and there is no
+  pairing.
+- **More than one server.** One gateway carries messages for servers of different
+  operators.
+- **Offline operation.** The device stores its messages until a gateway comes.
+- **Messages in both directions.** The server can send commands and data.
+- **Firmware transfer.** An optional part transfers large data and verifies signed
+  SUIT manifests.
 
-The Rust implementation in `crates/` is experimental. It is not reviewed.
-The specification defines three new security mechanisms. They are one OSCORE
-context per request, a response cache in front of OSCORE, and an EDHOC session
-that survives a failed `message_3`. They have no cryptographic review. Do not
-use the code to protect real data.
+## Quick start
 
-This repository contains the specification and the code. There is no finished
-program for download. You build the programs from the source.
+You do not need hardware for this procedure. You need Rust 1.88 or newer, a C
+compiler and libclang.
+
+1. Get the code.
+
+   ```
+   git clone https://github.com/courier-protocol/courier
+   cd courier
+   ```
+
+2. Make the keys and start the server.
+
+   ```
+   cargo run -p courier-demo --bin courier-setup
+   cargo run -p courier-demo --bin courier-server
+   ```
+
+3. Start the gateway in a second terminal. It contains a virtual device.
+
+   ```
+   cargo run -p courier-demo --bin courier-gateway -- --ca target/demo/ca.pem \
+       --resolve iot.example.com=127.0.0.1:8443 --allow-private \
+       --virtual-device target/demo
+   ```
+
+The server shows the messages of the device. To send a message to the device,
+write a line in the terminal of the server. The transfer can take more than a
+minute, because the gateway waits for 60 seconds between two sessions.
+
+[First run](docs/first-run.md) explains each step. To use a board, continue with
+[First device](docs/first-device.md).
+
+## Project status
 
 | Part | State |
 |------|-------|
-| Device, gateway and server logic | Implemented as state machines without I/O. Tested with unit tests and in the simulator. |
-| Blob transfer, firmware messages | Implemented as optional features. `crates/courier-suit` verifies signed SUIT manifests of one fixed structure. The simulator uses a signed test format in their place. A signed update over real Bluetooth was successful. |
-| HTTPS between gateway and server | Implemented. Tested on the loopback interface with a private CA, and with one public server. |
-| BLE central of the gateway (`btleplug`) | Ran with the built-in Bluetooth of a Raspberry Pi 3B, and with a virtual Bluetooth controller in an emulated ARMv7 machine. Not tested with a radio on macOS. |
-| Device on a microcontroller | The logic and an example firmware build for `thumbv7em-none-eabihf`. |
-| Device on Zephyr | The [Courier library for Zephyr](../courier-zephyr/README.md) with a C API and drivers. It is a repository of its own, which must be beside this one and has no public address yet. On `native_sim` its samples ran against the gateway and the server: key exchange, messages in both directions, restart, offline delivery. Keys are stored without hardware protection. |
-| Firmware update and crash reports on Zephyr | Not in this project. The [Dovecave SDK](../dovecave-zephyr-sdk/README.md) adds them on top of the library: signed firmware update with MCUboot, tested on `native_sim`. The library verifies the manifest and the image. |
-| Zephyr device on a Thingy:53 (nRF5340) | Ran over real Bluetooth, with the nRF Connect SDK 3.3.0. The application of this test is the sample `dovecave` of the Dovecave SDK. |
-| Zephyr device on an nRF54L15 DK | The images build. Nobody ran them on the board. |
-| Gateway on a Raspberry Pi | Program, systemd unit and guide in `deploy/raspberry-pi/`. The program ran on a Raspberry Pi 3B with Raspbian 11, without the systemd unit. After a broken connection the Bluetooth chip can stop to answer. The gateway does not repair this. |
-| Gateway in a container | Image and manifests in `deploy/container/` and `deploy/kubernetes/`. Tested with a simulated BlueZ. Not tested with a real adapter. |
-| Test on hardware, 2026-12-25 | Thingy:53, Raspberry Pi 3B and a public server: values, commands, signed update, automatic return to the old image, crash reports, log lines. The firmware transfer ran at about 2 KB/s. Details: [`docs/limits.md`](docs/limits.md). |
-| Storage of the server | In memory only. A `Store` trait exists for a database. See [Build a server](docs/server.md). |
+| Logic of the device, the gateway and the server | Unit tests and simulated scenarios pass |
+| Gateway on a Raspberry Pi 3B | Operates on hardware |
+| Gateway on an iPhone 14 Pro | Operates on hardware with [courier-mobile](https://github.com/courier-protocol/courier-mobile) |
+| Device on a Thingy:53 (nRF5340) | Operates on hardware with [courier-zephyr](https://github.com/courier-protocol/courier-zephyr) |
+| Device on an nRF54L15 DK | The build passes. No test on hardware |
+| Gateway in a container | Tests with a simulated Bluetooth adapter pass. No test on hardware |
+| Storage of the server | In memory only. The trait `Store` lets you add a database |
 
-Values that need a registration (16-bit service UUID, EDHOC exporter
-label, well-known URI) are placeholders.
+The 16-bit service UUID, the EDHOC exporter label and the well-known URI are
+placeholders. They need a registration.
+[Limits and known problems](docs/limits.md) has the test results and the missing
+parts.
 
-Known open points of the implementation:
+### Known problems
 
 - A workspace that builds `courier-security` needs the profile entries
   `overflow-checks = false` for the package `lakers-shared`, as in the root
@@ -68,6 +112,20 @@ Known open points of the implementation:
 - The HTTPS front end limits request times and connections per source
   prefix. Behind a reverse proxy these limits see only the address of the
   proxy.
+
+## Documentation
+
+| Document | Content |
+|----------|---------|
+| [Introduction](docs/introduction.md) | The problem and the idea |
+| [Journey of a message](docs/journey.md) | The path from the device to the server |
+| [Gateway](docs/gateway.md) | How to operate a gateway |
+| [Server](docs/server.md) | How to build a server |
+| [Security](docs/security.md) | What the encryption protects, and what it does not protect |
+| [Limits](docs/limits.md) | Test results, missing parts and known problems |
+| [Glossary](docs/glossary.md) | Technical terms |
+| [Specification](spec.md) | The protocol, byte by byte |
+| [Architecture](ARCHITECTURE.md) | Crates and interfaces of the implementation |
 
 ## Repository layout
 
@@ -85,54 +143,47 @@ Known open points of the implementation:
 | `crates/courier-demo` | Demo programs: gateway, server, virtual device |
 | `crates/courier-firmware-example` | Example main loop for a Cortex-M4F |
 | `crates/courier-suit` | SUIT manifest processor (`no_std`), author tool `courier-suit-tool` for test releases |
-| `crates/courier-zephyr` | C interface of the device stack (`no_std`). The Zephyr module that uses it is the repository `courier-zephyr`. |
+| `crates/courier-zephyr` | C interface of the device stack (`no_std`). The repository [courier-zephyr](https://github.com/courier-protocol/courier-zephyr) uses it |
 | `crates/courier-seal` | Optional encryption of a payload for a receiver behind the server (`no_std`). Experimental. |
 | `deploy/raspberry-pi/` | Gateway for the Raspberry Pi: build, systemd unit, guide |
 | `deploy/container/`, `deploy/kubernetes/` | Gateway in a container |
 | [`docs/`](docs/README.md) | Documentation for a first contact with Courier |
 | [`docs/zephyr.md`](docs/zephyr.md) | Design of the Zephyr device stack, state of 2026-12-23 |
 
-## Build, test and simulate
-
-The build needs Rust 1.88, a C compiler and libclang.
+## Tests
 
 ```
 cargo test --workspace       # unit tests, scenarios, attacks, 32 random worlds
 scripts/check-embedded.sh    # thumbv7em-none-eabihf, needs an ARM C compiler
 scripts/check-advisories.sh  # RustSec advisories, needs cargo-audit
-deploy/raspberry-pi/build.sh # gateway for the Raspberry Pi, needs Docker
 ```
 
-The simulator runs the device, gateway and server code with simulated time
-and a seeded random source. It uses no radio and no network.
+The simulator operates with simulated time and a random source with a seed. It
+does not use a radio or a network.
 
 ```
 cargo run -p courier-sim --example simulate                   # one short sequence
 cargo run --release -p courier-sim --example sweep -- 60      # random worlds for 60 s
 ```
 
-`sweep` prints the seeds that fail. The same seed gives the same run.
+`sweep` shows the seeds that fail. The same seed gives the same sequence.
 
-The demo runs the server and the gateway as two programs with HTTPS. The
-option `--virtual-device` puts a device into the gateway process, so the
-demo needs no radio. Run the two programs in two terminals.
+## Related projects
 
-```
-cargo run -p courier-demo --bin courier-setup
-cargo run -p courier-demo --bin courier-server
-cargo run -p courier-demo --bin courier-gateway -- --ca target/demo/ca.pem \
-    --resolve iot.example.com=127.0.0.1:8443 --allow-private \
-    --virtual-device target/demo
-```
+| Project | Function |
+|---------|----------|
+| [courier-zephyr](https://github.com/courier-protocol/courier-zephyr) | Library for devices with the Zephyr RTOS |
+| [courier-mobile](https://github.com/courier-protocol/courier-mobile) | Gateway library for phone apps |
+| [courier-inspector](https://github.com/courier-protocol/courier-inspector) | Records and shows Courier traffic |
+| [dovecave-zephyr-sdk](https://github.com/dovecave-io/dovecave-zephyr-sdk) | Adds firmware updates, crash reports and measurements to the Zephyr library |
 
-A line on the standard input of the server goes to the device. The gateway
-waits 60 s after a session before it connects again
-([`spec.md`, Section 4.6](spec.md#46-connection-limits)), so a line can take
-more than a minute.
+## Contribute
 
-Without `--virtual-device` the gateway scans for BLE devices. The
-operating system can ask for the Bluetooth permission.
+Read the [contribution guide](https://github.com/courier-protocol/.github/blob/main/CONTRIBUTING.md) before you
+open a pull request. To report a vulnerability, follow the
+[security policy](https://github.com/courier-protocol/.github/blob/main/SECURITY.md). Do not open a public issue
+for a vulnerability.
 
 ## License
 
-[Apache-2.0](LICENSE)
+This repository has the license [Apache-2.0](LICENSE).

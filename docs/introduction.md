@@ -68,12 +68,12 @@ implementation has these parts:
 - a server for tests, which keeps its data only in memory
 - software for devices with Zephyr, an open operating system for
   microcontrollers. It is in a repository of its own, the
-  [Courier library for Zephyr](../../courier-zephyr/README.md). The code that
+  [Courier library for Zephyr](https://github.com/courier-protocol/courier-zephyr). The code that
   installs a firmware update is in a third repository, the
-  [Dovecave SDK](../../dovecave-zephyr-sdk/README.md).
+  [Dovecave SDK](https://github.com/dovecave-io/dovecave-zephyr-sdk).
 
-Only the specification is public at present. The
-[state of the project](../README.md#status) says what this means for your copy.
+The [project status](../README.md#project-status) shows which parts operate on
+hardware.
 
 On 2026-12-25 these parts worked over real Bluetooth. The device was a Nordic
 Thingy:53, the gateway a Raspberry Pi 3B, and the server was on the public

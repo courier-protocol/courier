@@ -127,7 +127,7 @@ memory and the bootloader. The Dovecave SDK
 contains all parts. Start with the simulation,
 because an error in it damages no device. The simulation has a finished test for
 the update. It needs the container from the
-[quick start of the Dovecave SDK](../../dovecave-zephyr-sdk/README.md#quick-start-without-hardware)
+[quick start of the Dovecave SDK](https://github.com/dovecave-io/dovecave-zephyr-sdk#quick-start)
 and about five minutes:
 
 ```
@@ -225,9 +225,9 @@ then Loading. After that the device restarts for the trial boot, and at the end
 the state is Confirmed.
 
 If you want to build with your own tools, use
-[the guide of the sample](../../dovecave-zephyr-sdk/samples/fw_update/README.md).
+[the guide of the sample](https://github.com/dovecave-io/dovecave-zephyr-sdk/blob/main/samples/fw_update/README.md).
 
-[Firmware update in the Dovecave SDK](../../dovecave-zephyr-sdk/docs/firmware-update.md)
+[Firmware update in the Dovecave SDK](https://github.com/dovecave-io/dovecave-zephyr-sdk/blob/main/docs/firmware-update.md)
 describes the settings of a product. The exact format is in the
 [specification](../spec.md#appendix-a-firmware-update-profile-optional).
 

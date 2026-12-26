@@ -5,10 +5,8 @@ creates its own key, so that its private key never leaves it. This changes one
 step: the device and the server must now exchange their credentials. The rest
 stays as you know it.
 
-This page uses the [Courier library for Zephyr](../../courier-zephyr/README.md).
-The library is a second repository, and it has no public address yet. You can do the
-steps only if you have a copy of it and a copy of this repository with
-`crates/`. Without them, read the page to judge the work.
+This page uses the [Courier library for Zephyr](https://github.com/courier-protocol/courier-zephyr).
+The library is a second repository.
 
 The library adds Courier to an application for the operating system Zephyr. For an
 application, sending a message then looks like this:
@@ -34,7 +32,7 @@ hardware.
 
 Create a directory with the name `courier-ws`, and put the copies of both
 repositories into it as `courier` and `courier-zephyr`. Then follow the
-[quick start of the library](../../courier-zephyr/README.md#quick-start-without-hardware).
+[quick start of the library](https://github.com/courier-protocol/courier-zephyr#quick-start).
 It loads Zephyr into the same directory, and its last step is the command
 `courier-zephyr/scripts/demo.sh hello`. At the end the server prints
 `uplink from ... to /hello: hello 0`, and the device prints
@@ -58,9 +56,9 @@ because you can flash a sample without a change. But expect problems that nobody
 has seen yet, and use the simulation to compare.
 
 With a Thingy:53 you can copy the configuration from the directory `boards` of
-the sample `dovecave` of the [Dovecave SDK](../../dovecave-zephyr-sdk/README.md). With a board of your own, you write it first. The library
+the sample `dovecave` of the [Dovecave SDK](https://github.com/dovecave-io/dovecave-zephyr-sdk). With a board of your own, you write it first. The library
 shows
-[which files this needs](../../courier-zephyr/docs/getting-started.md#another-board).
+[which files this needs](https://github.com/courier-protocol/courier-zephyr/blob/main/docs/getting-started.md#another-board).
 Then continue here. Only steps 5 to 7 are different for each board.
 
 The steps come from the guides of the library and of the gateway. Nobody did them in
@@ -171,7 +169,7 @@ must be the correct line. The server trusts each device whose credential you
 enter, so take the line from the device itself.
 
 A second run of the script does not replace the identity of the device.
-[Provisioning](../../courier-zephyr/docs/provisioning.md) explains this, and
+[Provisioning](https://github.com/courier-protocol/courier-zephyr/blob/main/docs/provisioning.md) explains this, and
 how a production line can do this part without a console.
 
 ## The first message
@@ -220,11 +218,11 @@ this, and also what happens when the database is lost.
 
 ## Next steps
 
-The samples [telemetry](../../courier-zephyr/samples/telemetry/README.md)
-and [command](../../courier-zephyr/samples/command/README.md) show values
+The samples [telemetry](https://github.com/courier-protocol/courier-zephyr/blob/main/samples/telemetry/README.md)
+and [command](https://github.com/courier-protocol/courier-zephyr/blob/main/samples/command/README.md) show values
 that collect without a gateway, and requests of the server. For an application of
 your own, continue with
-[Getting started](../../courier-zephyr/docs/getting-started.md#your-own-application)
+[Getting started](https://github.com/courier-protocol/courier-zephyr/blob/main/docs/getting-started.md#your-own-application)
 in the library.
 
 On this page the gateway was a program in a terminal. For a longer test it must
