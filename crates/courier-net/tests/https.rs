@@ -557,6 +557,8 @@ async fn connection_limits() {
         let held: Vec<_> = (0..2)
             .map(|_| std::net::TcpStream::connect(at).unwrap())
             .collect();
+        // The server counts each connection in a task of its own, so it needs a moment.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let mut refused = 0;
         for _ in 0..3 {
             refused += !consent_works(&p, at).await as u32;
