@@ -1150,6 +1150,9 @@ A gateway sends a sync to a server in these cases:
   of this server. It repeats the sighting of the same EID only after
   the interval of key 3 of the response. A gateway at a fixed
   location SHOULD collect such sightings for up to 2 s.
+- It has a location for an EID that it reported to this server without a
+  location (Section 6.3). It sends this sighting once per EID. The
+  interval of key 3 does not apply to it.
 - The server announced a response (status 2, Section 6.4).
 - It comes online after it was offline.
 - It wants downlinks to carry before it goes offline.
@@ -1205,7 +1208,7 @@ msg      = bstr .size (4..1152)
 
 The gateway sends one sighting per EID and server, with the most recent
 values. It omits the sighting of an EID for which the request contains
-an uplink.
+an uplink, unless the sighting has a location.
 
 `age` needs no correct clock in the gateway. The server treats `age`,
 RSSI and location as untrusted statements. It gives them to the
@@ -1217,8 +1220,32 @@ until it expects its next sync. A gateway that stays online sets 0 or
 omits the key.
 
 Location is OPTIONAL. A gateway MUST NOT send its location without the
-consent of its operator. A gateway on a personal device SHOULD keep
-location off by default and SHOULD round coordinates to 1e-2 degrees.
+consent of its operator. The operator sets a precision for each
+`server-name`:
+
+| Precision | Coordinates | Accuracy |
+|-----------|-------------|----------|
+| none | No location. | |
+| coarse | Multiples of 1e-2 degrees, about 1 km. | Omitted. If the gateway knows its position only to more than 1000 m: the value, rounded up to a multiple of 1000. |
+| exact | 1e-4 degrees. | As the gateway knows it. |
+
+A gateway MUST apply the precision of the server that receives the
+request. It MUST NOT take the precision from a statement of a device or
+of a server. A gateway on a personal device MUST have the precision
+"none" for all servers by default. It MUST NOT send more than "coarse"
+to a server that its operator did not select by name. It SHOULD offer
+for selection only servers to which it forwarded an uplink.
+
+A gateway that moves adds a location only if it measured the position at
+most 30 s before or after it received the EID for the last time. `age`
+is then also the age of the location. Without such a position the
+gateway sends the sighting without a location. It MUST NOT send an older
+position in its place. This rule does not apply to a gateway at a fixed
+place whose operator configured the position.
+
+The accuracy is the radius in metres that the positioning system of the
+gateway states. It does not include the distance between gateway and
+device.
 
 Appendix C defines an OPTIONAL profile for distance and position. It
 gives rules for the RSSI value and adds a distance that the gateway
@@ -2088,7 +2115,10 @@ A gateway sees the names of the servers it serves. A network observer
 sees these names in DNS and in SNI.
 
 Sightings with location reveal where a device was, and also where the
-operator of a gateway was. Servers MUST limit the retention of sightings
+operator of a gateway was. A gateway on a personal device gives an exact
+location only to servers that its operator selected by name
+(Section 6.3). A device can name any server, so the name alone is no
+reason to trust it. Servers MUST limit the retention of sightings
 and SHOULD NOT store locations that the application does not need.
 Section 6.3 gives the rules for gateways. Section C.7 gives the rules for
 distances and positions.
@@ -2131,6 +2161,7 @@ storage times, not from measurements.
 | Sync body accepted by the server | at least 65536 bytes | 6.3 |
 | Downlink budget of a sync | 16384 bytes | 6.3 |
 | Carry time | at most 24 h | 6.3 |
+| Location: time between position and reception of the EID | at most 30 s | 6.3 |
 | Uplink TTL in the gateway | 24 h | 6.7 |
 | Uplinks per EID and per session in the gateway | 8 and 16 | 6.7 |
 | Downlink TTL | at most 24 h | 6.4 |

@@ -61,6 +61,12 @@ pub struct Config {
     pub send_location: bool,
     /// Round coordinates to 1e-2 degrees (Section 6.3).
     pub coarse_location: bool,
+    /// Servers that get the exact position although `coarse_location` is set. Without effect
+    /// while `send_location` is false.
+    pub exact_location_for: Vec<ServerName>,
+    /// Longest time between the measurement of a position and the last reception of an EID
+    /// (Section 6.3). `None`: the operator configured a fixed position, and it does not expire.
+    pub location_max_age: Option<Duration>,
     /// Switches the address filter of Section 6.1 off for a private deployment.
     pub allow_private_addresses: bool,
     /// Carry time in seconds that the gateway states when it expects to go offline
@@ -89,6 +95,8 @@ impl Default for Config {
             cache_bytes: 4 * 1024 * 1024,
             send_location: false,
             coarse_location: true,
+            exact_location_for: Vec::new(),
+            location_max_age: Some(courier_core::consts::LOCATION_MAX_AGE),
             allow_private_addresses: false,
             carry_time_s: 0,
             blob: false,
@@ -176,6 +184,14 @@ pub trait BleCentral {
     fn network_busy(&mut self, _busy: bool) {}
 }
 
+/// A measured position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fix {
+    pub location: Location,
+    /// Time since the measurement.
+    pub age: Duration,
+}
+
 /// Input of the state machine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event<'a> {
@@ -214,8 +230,9 @@ pub enum Event<'a> {
     PrepareOffline { carry_time_s: u32 },
     /// Result of a request.
     Net { id: RequestId, result: NetResult },
-    /// New position of the gateway, if the operator allows location.
-    Position(Option<Location>),
+    /// Position of the gateway. `None` deletes the position and every position that the machine
+    /// attached to an EID.
+    Position(Option<Fix>),
 }
 
 /// Output of the state machine.

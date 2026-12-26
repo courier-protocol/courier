@@ -6,7 +6,7 @@ use crate::server::{Server, SIGHTING_INTERVAL_MIN};
 use crate::session::{Entry, FollowUp, Offered, Session, OFFERED_MAX};
 use crate::window::HourWindow;
 use crate::{
-    Action, BleAddr, Config, ConnId, Event, NetError, NetRequest, NetResponse, NetResult,
+    Action, BleAddr, Config, ConnId, Event, Fix, NetError, NetRequest, NetResponse, NetResult,
     RequestId, SavedDownlink, SavedName, SavedUplink, Snapshot, Tap,
 };
 use courier_core::adv::{self, AdvPayload, Profile};
@@ -48,13 +48,45 @@ const BODY_FIXED: usize = 64;
 const BODY_PER_UPLINK: usize = 32;
 const BODY_PER_SIGHTING: usize = 48;
 
+/// A position with the time of its measurement in milliseconds. The time can be before the origin
+/// of the clock.
+#[derive(Clone, Copy)]
+struct Position {
+    location: Location,
+    measured: i64,
+}
+
+impl Position {
+    fn new(fix: Fix, now: Instant) -> Self {
+        let ms = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+        Position {
+            location: fix.location,
+            measured: ms(now.as_millis()) - ms(fix.age.as_millis()),
+        }
+    }
+
+    /// True if at most `max` lies between the measurement and `t`.
+    fn fits(&self, t: Instant, max: Option<Duration>) -> bool {
+        let t = i64::try_from(t.as_millis()).unwrap_or(i64::MAX);
+        max.is_none_or(|m| t.abs_diff(self.measured) <= m.as_millis())
+    }
+}
+
+/// Precision of the location for one server (Section 6.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Precision {
+    None,
+    Coarse,
+    Exact,
+}
+
 /// An EID that the scanner received.
 struct Heard {
     profile: Profile,
     hint: [u8; 4],
     last_seen: Instant,
     rssi: Option<i16>,
-    location: Option<Location>,
+    position: Option<Position>,
     /// Names that the gateway read from the `info` of the device with this EID. Only these
     /// servers get RSSI and location (Section 6.2).
     info_names: Vec<ServerName>,
@@ -86,6 +118,8 @@ enum Kind {
     Sync {
         uplinks: Vec<MsgId>,
         sightings: Vec<Eid>,
+        /// The sightings with location.
+        located: Vec<Eid>,
         budget: usize,
     },
     Blob {
@@ -108,7 +142,7 @@ pub struct Gateway<R: RngCore> {
     rng: R,
     now: Instant,
     online: bool,
-    position: Option<Location>,
+    position: Option<Position>,
     pub(crate) cache: Cache,
     pub(crate) servers: BTreeMap<ServerName, Server>,
     sessions: BTreeMap<ConnId, Session>,
@@ -230,7 +264,7 @@ impl<R: RngCore> Gateway<R> {
             }
             Event::PrepareOffline { carry_time_s } => self.prepare_offline(carry_time_s, now),
             Event::Net { id, result } => self.on_net(id, result, now),
-            Event::Position(p) => self.position = p,
+            Event::Position(p) => self.on_position(p, now),
         }
         self.advance(now, out);
         // A downlink with TTL 0 lives only for the sessions that are open now.
@@ -451,19 +485,98 @@ impl<R: RngCore> Gateway<R> {
                 self.forget_eid(&old);
             }
         }
-        let location = self.position;
+        let position = self.position;
         let h = self.heard.entry(eid).or_insert_with(|| Heard {
             profile,
             hint,
             last_seen: now,
             rssi,
-            location,
+            position,
             info_names: Vec::new(),
             info_eid: None,
         });
         h.last_seen = now;
         h.rssi = rssi;
-        h.location = location;
+        h.position = position;
+        self.owe_location(&eid, now, SYNC_SIGHTING_COLLECT);
+    }
+
+    // --- Location (Sections 6.2, 6.3) ---------------------------------------------------------
+
+    fn precision(&self, name: &ServerName) -> Precision {
+        let c = &self.config;
+        if !c.send_location {
+            Precision::None
+        } else if !c.coarse_location || c.exact_location_for.contains(name) {
+            Precision::Exact
+        } else {
+            Precision::Coarse
+        }
+    }
+
+    /// Location that a sighting of this EID carries to this server.
+    fn location_for(&self, eid: &Eid, name: &ServerName) -> Option<Location> {
+        let h = self.heard.get(eid)?;
+        let p = h
+            .position
+            .filter(|p| p.fits(h.last_seen, self.config.location_max_age))?;
+        if !h.info_names.contains(name) {
+            return None;
+        }
+        usable_location(p.location, self.precision(name))
+    }
+
+    /// The server got no location for this EID yet, and a location can go to it.
+    fn unlocated(&self, eid: &Eid, name: &ServerName) -> bool {
+        self.precision(name) != Precision::None
+            && self.servers.get(name).is_some_and(|s| {
+                !s.failed(self.now) && !s.sightings.get(eid).is_some_and(|x| x.located)
+            })
+    }
+
+    /// Makes the sighting of an EID due for each server that did not get its location yet.
+    fn owe_location(&mut self, eid: &Eid, now: Instant, after: Duration) {
+        let names = self.heard.get(eid).map(|h| h.info_names.clone());
+        for name in names.unwrap_or_default() {
+            if self.unlocated(eid, &name) && self.location_for(eid, &name).is_some() {
+                if let Some(s) = self.servers.get_mut(&name) {
+                    s.sight_located(*eid, now.plus(after));
+                }
+            }
+        }
+    }
+
+    fn on_position(&mut self, fix: Option<Fix>, now: Instant) {
+        self.position = fix.map(|f| Position::new(f, now));
+        let Some(p) = self.position else {
+            self.heard.values_mut().for_each(|h| h.position = None);
+            return;
+        };
+        let max = self.config.location_max_age;
+        let mut near = Vec::new();
+        for (eid, h) in &mut self.heard {
+            if p.fits(h.last_seen, max) {
+                h.position = Some(p);
+                near.push(*eid);
+            }
+        }
+        for eid in near {
+            self.owe_location(&eid, now, Duration::ZERO);
+        }
+    }
+
+    /// True if a position measured now would add a location to a sighting that is owed.
+    pub fn wants_position(&self) -> bool {
+        let Some(max) = self.config.location_max_age else {
+            return false;
+        };
+        self.config.send_location
+            && self.heard.iter().any(|(eid, h)| {
+                self.now.since(h.last_seen) <= max
+                    && h.info_names
+                        .iter()
+                        .any(|n| self.unlocated(eid, n) && self.location_for(eid, n).is_none())
+            })
     }
 
     fn forget_eid(&mut self, eid: &Eid) {
@@ -891,6 +1004,7 @@ impl<R: RngCore> Gateway<R> {
                     s.learned |= !s.passed(now) && !s.failed(now);
                 }
             }
+            self.owe_location(&e.adv_eid, now, SYNC_SIGHTING_COLLECT);
         }
         true
     }
@@ -1188,8 +1302,11 @@ impl<R: RngCore> Gateway<R> {
             if items == 0 || BODY_PER_SIGHTING > room {
                 break;
             }
-            // The uplink replaces the sighting of its EID (Section 6.3).
-            if !eids.iter().any(|e: &Eid| e.matches_advertised(eid)) {
+            // The uplink replaces the sighting of its EID, unless the sighting has a location
+            // (Section 6.3).
+            if !eids.iter().any(|e: &Eid| e.matches_advertised(eid))
+                || self.location_for(eid, name).is_some()
+            {
                 items -= 1;
                 room -= BODY_PER_SIGHTING;
                 sightings.push(*eid);
@@ -1214,19 +1331,19 @@ impl<R: RngCore> Gateway<R> {
             carry_time: (carry > 0).then_some(carry),
             ..SyncRequest::default()
         };
+        let mut located = Vec::new();
         for eid in &sightings {
             let Some(h) = self.heard.get(eid) else {
                 continue;
             };
             let from_info = h.info_names.contains(name);
+            let location = self.location_for(eid, name);
+            located.extend(location.map(|_| *eid));
             body.sightings.push(Sighting {
                 eid: *eid,
                 age: Some(secs(now.since(h.last_seen))),
                 rssi: h.rssi.filter(|_| from_info),
-                location: h
-                    .location
-                    .filter(|_| from_info && self.config.send_location)
-                    .and_then(|l| usable_location(l, self.config.coarse_location)),
+                location,
             });
         }
         let id = self.new_request(
@@ -1234,15 +1351,30 @@ impl<R: RngCore> Gateway<R> {
             Kind::Sync {
                 uplinks: uplinks.clone(),
                 sightings: sightings.clone(),
+                located: located.clone(),
                 budget,
             },
             now,
         );
+        // A sighting with location that did not fit into this request goes with the next one.
+        let waiting: Vec<Eid> = uplinks
+            .iter()
+            .filter_map(|m| Some(self.cache.uplink(name, m)?.eid))
+            .flat_map(|eid| [eid, eid.truncated()])
+            .filter(|eid| {
+                !sightings.contains(eid)
+                    && self.unlocated(eid, name)
+                    && self.location_for(eid, name).is_some()
+            })
+            .collect();
         let s = self.servers.get_mut(name)?;
         s.in_flight += 1;
         s.last_used = now;
         for eid in &sightings {
             s.reported(*eid, now);
+        }
+        for eid in &located {
+            s.sightings.entry(*eid).or_default().located = true;
         }
         for m in &uplinks {
             let Some(u) = self.cache.uplink_mut(name, m) else {
@@ -1257,7 +1389,7 @@ impl<R: RngCore> Gateway<R> {
             });
             // The request is evidence of this EID for the server, like a sighting.
             for eid in [u.eid, u.eid.truncated()] {
-                if self.heard.contains_key(&eid) {
+                if self.heard.contains_key(&eid) && !waiting.contains(&eid) {
                     s.reported(eid, now);
                 }
             }
@@ -1283,6 +1415,7 @@ impl<R: RngCore> Gateway<R> {
             Kind::Sync {
                 uplinks,
                 sightings,
+                located,
                 budget,
             } => {
                 if let Some(s) = self.servers.get_mut(&r.name) {
@@ -1300,8 +1433,11 @@ impl<R: RngCore> Gateway<R> {
                     Ok(NetResponse::Sync(resp)) => {
                         self.on_sync_response(&r.name, &uplinks, budget, resp, now)
                     }
-                    Ok(_) => self.on_sync_error(&r.name, uplinks, sightings, NetError::Failed, now),
-                    Err(e) => self.on_sync_error(&r.name, uplinks, sightings, e, now),
+                    Ok(_) => {
+                        let e = NetError::Failed;
+                        self.on_sync_error(&r.name, uplinks, sightings, &located, e, now)
+                    }
+                    Err(e) => self.on_sync_error(&r.name, uplinks, sightings, &located, e, now),
                 }
                 for s in self.sessions.values_mut() {
                     if s.follow_up == FollowUp::InFlight(id) {
@@ -1318,6 +1454,7 @@ impl<R: RngCore> Gateway<R> {
         name: &ServerName,
         uplinks: Vec<MsgId>,
         sightings: Vec<Eid>,
+        located: &[Eid],
         error: NetError,
         now: Instant,
     ) {
@@ -1347,6 +1484,7 @@ impl<R: RngCore> Gateway<R> {
                 let x = s.sightings.entry(eid).or_default();
                 x.pending = Some(now);
                 x.solo |= solo;
+                x.located &= !located.contains(&eid);
             }
         }
         if solo {
@@ -1820,21 +1958,29 @@ fn secs(d: Duration) -> u32 {
     u32::try_from(d.as_secs()).unwrap_or(u32::MAX)
 }
 
-/// Position in the form that a sighting carries. With `coarse`, coordinates are multiples of
-/// 1e-2 degrees and the accuracy, which would describe the exact position, is left out.
-fn usable_location(l: Location, coarse: bool) -> Option<Location> {
+/// Position in the form that a sighting carries. Coarse coordinates are multiples of 1e-2 degrees.
+/// The accuracy would describe the exact position, so the coarse form has it only above 1000 m,
+/// rounded up to a multiple of 1000.
+fn usable_location(l: Location, precision: Precision) -> Option<Location> {
     if l.lat.unsigned_abs() > 900_000 || l.lon.unsigned_abs() > 1_800_000 {
         return None;
     }
-    if !coarse {
-        return Some(l);
-    }
     let round = |v: i32| (v + 50 * v.signum()) / 100 * 100;
-    Some(Location {
-        lat: round(l.lat),
-        lon: round(l.lon),
-        accuracy: None,
-    })
+    match precision {
+        Precision::None => None,
+        Precision::Exact => Some(Location {
+            accuracy: l.accuracy.map(|a| a.max(1)),
+            ..l
+        }),
+        Precision::Coarse => Some(Location {
+            lat: round(l.lat),
+            lon: round(l.lon),
+            accuracy: l
+                .accuracy
+                .filter(|a| *a > 1000)
+                .map(|a| a.div_ceil(1000).min(u32::MAX / 1000) * 1000),
+        }),
+    }
 }
 
 #[cfg(test)]

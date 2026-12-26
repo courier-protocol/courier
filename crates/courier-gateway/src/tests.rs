@@ -1317,6 +1317,7 @@ fn rssi_and_location_only_after_info() {
     let c = Config {
         send_location: true,
         coarse_location: false,
+        location_max_age: None,
         ..Config::default()
     };
     let here = Location {
@@ -1325,7 +1326,7 @@ fn rssi_and_location_only_after_info() {
         accuracy: Some(12),
     };
     let mut r = Rig::with_config(c, &[A, B]);
-    r.ev(Event::Position(Some(here)));
+    r.ev(Event::Position(Some(fix(here, 0))));
     r.hear(1, A, eid(1), IDLE);
     r.ms(2000);
     let (id, body) = r.sync(A);
@@ -1339,6 +1340,11 @@ fn rssi_and_location_only_after_info() {
     r.ok(id, SyncResponse::default());
     let c = r.open(1, A, eid(1));
     r.close(c);
+    // With info the server gets the location once inside the interval.
+    r.ms(2000);
+    let (id, body) = r.sync(A);
+    assert_eq!(body.sightings[0].location, Some(here));
+    r.ok(id, SyncResponse::default());
     r.ms(900_000);
     r.net();
     r.hear(1, A, eid(1), IDLE);
@@ -1374,11 +1380,7 @@ fn location_is_off_by_default_and_rounded() {
             ..Config::default()
         };
         let mut r = Rig::with_config(c, &[A]);
-        r.ev(Event::Position(Some(Location {
-            lat: 525_163,
-            lon: -133_777,
-            accuracy: Some(12),
-        })));
+        r.ev(Event::Position(Some(fix(HERE, 0))));
         let c = r.open(1, A, eid(1));
         r.close(c);
         r.ms(2000);
@@ -1390,15 +1392,382 @@ fn location_is_off_by_default_and_rounded() {
         ..Config::default()
     };
     let mut r = Rig::with_config(c, &[A]);
-    r.ev(Event::Position(Some(Location {
+    let nowhere = Location {
         lat: i32::MIN,
         lon: i32::MAX,
         accuracy: None,
-    })));
+    };
+    r.ev(Event::Position(Some(fix(nowhere, 0))));
     let c = r.open(1, A, eid(1));
     r.close(c);
     r.ms(2000);
     assert_eq!(r.sync(A).1.sightings[0].location, None);
+}
+
+/// An exact position in the test, with its age in seconds.
+const HERE: Location = Location {
+    lat: 525_163,
+    lon: -133_777,
+    accuracy: Some(12),
+};
+const HERE_COARSE: Location = Location {
+    lat: 525_200,
+    lon: -133_800,
+    accuracy: None,
+};
+fn fix(location: Location, age_s: u64) -> Fix {
+    Fix {
+        location,
+        age: Duration::from_secs(age_s),
+    }
+}
+/// A phone: coarse for every server, exact for the named ones.
+fn phone(exact: &[&str]) -> Config {
+    Config {
+        send_location: true,
+        exact_location_for: exact.iter().map(|n| name(n)).collect(),
+        ..Config::default()
+    }
+}
+fn done(ups: &[Vec<u8>]) -> SyncResponse {
+    let ids: Vec<_> = ups.iter().map(|m| (msg_id(m), UpStatus::Done)).collect();
+    SyncResponse {
+        results: results(&ids),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn precision_is_per_server() {
+    let mut r = Rig::with_config(phone(&[A]), &[A, B]);
+    r.hear(1, A, eid(1), READY);
+    r.hear(1, B, eid(2), READY);
+    r.open_info(1, &[(A, eid(1)), (B, eid(2))]);
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    let got: Vec<_> = r
+        .net()
+        .into_iter()
+        .map(|(_, q)| match q {
+            NetRequest::Sync { name, body } => (name, body.sightings[0].location),
+            q => panic!("{q:?}"),
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [(name(A), Some(HERE)), (name(B), Some(HERE_COARSE))],
+        "one request each, in the same step"
+    );
+}
+
+#[test]
+fn a_server_that_was_not_chosen_never_gets_exact() {
+    let mut rng = ChaCha8Rng::seed_from_u64(7);
+    let mut located = 0;
+    for i in 0..1000u32 {
+        let other = format!("n{}.example.com", rng.next_u32());
+        let mut r = Rig::with_config(phone(&[A]), &[A, &other]);
+        let location = Location {
+            lat: (rng.next_u32() % 1_800_001) as i32 - 900_000,
+            lon: (rng.next_u32() % 3_600_001) as i32 - 1_800_000,
+            accuracy: (i % 4 != 0).then(|| rng.next_u32() >> (rng.next_u32() % 32)),
+        };
+        let early = i % 2 == 0;
+        if early {
+            r.ev(Event::Position(Some(fix(location, 0))));
+        }
+        r.hear(1, A, eid(1), READY);
+        r.hear(1, &other, eid(2), READY);
+        r.open_info(1, &[(A, eid(1)), (&other, eid(2))]);
+        if !early {
+            r.ev(Event::Position(Some(fix(location, 0))));
+        }
+        r.ms(3000);
+        for (_, q) in r.net() {
+            let NetRequest::Sync { name: n, body } = q else {
+                panic!()
+            };
+            for l in body.sightings.iter().filter_map(|s| s.location) {
+                if n == name(A) {
+                    assert_eq!((l.lat, l.lon), (location.lat, location.lon));
+                } else {
+                    located += 1;
+                    assert_eq!((l.lat % 100, l.lon % 100), (0, 0));
+                    assert!(l.accuracy.is_none_or(|a| a >= 2000 && a % 1000 == 0));
+                    assert_eq!(SyncRequest::decode(&body.encode().unwrap()).unwrap(), body);
+                }
+            }
+        }
+    }
+    assert_eq!(located, 1000);
+}
+
+#[test]
+fn location_off_sends_none() {
+    let c = Config {
+        send_location: false,
+        ..phone(&[A])
+    };
+    let mut r = Rig::with_config(c, &[A]);
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    let c = r.open(1, A, eid(1));
+    assert!(!r.g.wants_position());
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    r.close(c);
+    r.ms(2000);
+    assert_eq!(r.sync(A).1.sightings[0].location, None);
+}
+
+#[test]
+fn a_stale_position_is_not_sent() {
+    for (after, want) in [(31_000, None), (30_000, Some(HERE_COARSE))] {
+        let mut r = Rig::with_config(phone(&[]), &[A]);
+        r.ev(Event::Position(Some(fix(HERE, 0))));
+        r.ms(after);
+        let c = r.open(1, A, eid(1));
+        r.close(c);
+        r.ms(2000);
+        assert_eq!(r.sync(A).1.sightings[0].location, want);
+    }
+    // The age of the position counts, not the time of the event. A measurement can be older than
+    // the clock of the machine.
+    for (age, want) in [(31, None), (30, Some(HERE_COARSE)), (1 << 40, None)] {
+        let mut r = Rig::with_config(phone(&[]), &[A]);
+        let c = r.open(1, A, eid(1));
+        r.close(c);
+        r.ev(Event::Position(Some(fix(HERE, age))));
+        r.ms(2000);
+        assert_eq!(r.sync(A).1.sightings[0].location, want);
+    }
+    // The position was measured 31 s after the last advertisement.
+    let mut r = Rig::with_config(phone(&[]), &[A]);
+    let c = r.open(1, A, eid(1));
+    r.close(c);
+    r.ms(31_000);
+    r.sync(A);
+    r.ev(Event::Tick);
+    assert!(!r.g.wants_position());
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    assert_eq!(r.net(), []);
+}
+
+#[test]
+fn a_later_advertisement_ends_an_old_position() {
+    let mut r = Rig::with_config(phone(&[]), &[A]);
+    r.ev(Event::Online(false));
+    let c = r.open(1, A, eid(1));
+    r.close(c);
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    assert!(!r.g.wants_position());
+    r.ms(31_000);
+    r.hear(1, A, eid(1), IDLE);
+    assert!(r.g.wants_position());
+    r.ev(Event::Online(true));
+    let (_, body) = r.sync(A);
+    assert_eq!(body.sightings.len(), 1);
+    assert_eq!(body.sightings[0].location, None);
+}
+
+#[test]
+fn a_position_after_the_pickup_goes_out_once() {
+    let mut r = Rig::with_config(phone(&[]), &[A]);
+    let c = r.open(1, A, eid(1));
+    let up = msg(1, 20);
+    r.send(c, 0, 1, &up);
+    r.close(c);
+    let (id, body) = r.sync(A);
+    assert_eq!((body.uplinks.len(), body.sightings.len()), (1, 0));
+    r.ok(id, done(&[up]));
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    let (id, body) = r.sync(A);
+    assert_eq!((body.uplinks.len(), body.sightings.len()), (0, 1));
+    assert_eq!(body.sightings[0].location, Some(HERE_COARSE));
+    r.ok(id, SyncResponse::default());
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    r.hear(1, A, eid(1), IDLE);
+    r.ms(20_000);
+    assert_eq!(r.net(), []);
+}
+
+#[test]
+fn a_failed_request_with_a_location_is_repeated_with_it() {
+    let mut r = Rig::with_config(phone(&[]), &[A]);
+    let c = r.open(1, A, eid(1));
+    r.close(c);
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    let (id, _) = r.sync(A);
+    r.reply(id, Err(NetError::Failed));
+    r.ms(60_000);
+    let (id, body) = r.sync(A);
+    assert_eq!(body.sightings[0].location, Some(HERE_COARSE));
+    // A server that rejects the item does not get it again with each advertisement.
+    r.reply(id, Err(NetError::Rejected));
+    r.hear(1, A, eid(1), IDLE);
+    r.ms(5000);
+    assert_eq!(r.net(), []);
+}
+
+#[test]
+fn the_sighting_travels_with_the_uplink_if_it_has_a_location() {
+    let mut r = Rig::with_config(phone(&[]), &[A]);
+    r.ev(Event::Online(false));
+    let c = r.open(1, A, eid(1));
+    let up = msg(1, 20);
+    r.send(c, 0, 1, &up);
+    r.close(c);
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    r.run(Duration::from_hours(1));
+    r.ev(Event::Online(true));
+    let (id, body) = r.sync(A);
+    assert_eq!((body.uplinks.len(), body.sightings.len()), (1, 1));
+    assert_eq!(body.sightings[0].location, Some(HERE_COARSE));
+    assert_eq!(body.sightings[0].age, Some(3600));
+    // The request was too large. The parts go one after the other, and none is lost.
+    r.reply(id, Err(NetError::TooLarge));
+    let mut parts = vec![];
+    for (_, q) in r.net() {
+        let NetRequest::Sync { body, .. } = q else {
+            panic!()
+        };
+        parts.push((body.uplinks.len(), body.sightings.len()));
+        assert!(body.sightings.iter().all(|s| s.location.is_some()));
+    }
+    assert_eq!(parts, [(1, 0), (0, 1)]);
+}
+
+#[test]
+fn a_position_before_the_pickup_needs_no_further_event() {
+    // The server already got a sighting without location in this interval.
+    let mut r = Rig::with_config(phone(&[]), &[A]);
+    r.hear(1, A, eid(1), IDLE);
+    r.ms(2000);
+    let (id, body) = r.sync(A);
+    assert_eq!(body.sightings[0].location, None);
+    r.ok(id, SyncResponse::default());
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    assert_eq!(r.net(), []);
+    let c = r.open(1, A, eid(1));
+    r.send(c, 0, 1, &msg(1, 20));
+    r.close(c);
+    let (_, body) = r.sync(A);
+    assert_eq!((body.uplinks.len(), body.sightings.len()), (1, 1));
+    assert_eq!(body.sightings[0].location, Some(HERE_COARSE));
+}
+
+#[test]
+fn position_none_deletes_attached_positions() {
+    let mut r = Rig::with_config(phone(&[A]), &[A]);
+    r.ev(Event::Online(false));
+    let c = r.open(1, A, eid(1));
+    r.close(c);
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    r.ev(Event::Position(None));
+    r.ev(Event::Online(true));
+    assert_eq!(r.sync(A).1.sightings[0].location, None);
+}
+
+#[test]
+fn coarse_keeps_a_large_accuracy() {
+    let cases = [
+        (Some(3200), Some(4000)),
+        (Some(1001), Some(2000)),
+        (Some(1000), None),
+        (Some(800), None),
+        (None, None),
+        (Some(u32::MAX), Some(4_294_967_000)),
+    ];
+    for (accuracy, want) in cases {
+        let mut r = Rig::with_config(phone(&[]), &[A]);
+        r.ev(Event::Position(Some(fix(Location { accuracy, ..HERE }, 0))));
+        r.open(1, A, eid(1));
+        r.ms(2000);
+        let l = r.sync(A).1.sightings[0].location.unwrap();
+        assert_eq!(l.accuracy, want);
+    }
+}
+
+#[test]
+fn a_fixed_position_does_not_expire() {
+    let c = Config {
+        location_max_age: None,
+        ..phone(&[A])
+    };
+    let mut r = Rig::with_config(c, &[A]);
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    r.run(Duration::from_hours(100));
+    r.g.servers.get_mut(&name(A)).unwrap().passed_until = Some(r.now.plus(Duration::from_hours(1)));
+    r.open(1, A, eid(1));
+    assert!(!r.g.wants_position());
+    r.ms(2000);
+    assert_eq!(r.sync(A).1.sightings[0].location, Some(HERE));
+}
+
+#[test]
+fn wants_position_only_when_a_location_is_owed() {
+    let mut r = Rig::with_config(phone(&[]), &[A]);
+    r.hear(1, A, eid(1), READY);
+    assert!(!r.g.wants_position(), "without info");
+    let c = r.open_info(1, &[(A, eid(1))]);
+    r.close(c);
+    assert!(r.g.wants_position());
+    r.ms(30_000);
+    assert!(r.g.wants_position());
+    r.ms(1);
+    r.ev(Event::Tick);
+    assert!(!r.g.wants_position(), "after 30 s");
+    r.net();
+    r.hear(1, A, eid(1), IDLE);
+    assert!(r.g.wants_position());
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    assert!(!r.g.wants_position(), "located");
+    r.ms(31_000);
+    r.hear(1, A, eid(1), IDLE);
+    assert!(!r.g.wants_position(), "located before");
+}
+
+#[test]
+fn no_location_without_info() {
+    let mut r = Rig::with_config(phone(&[A]), &[A]);
+    r.hear(1, A, eid(1), IDLE);
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    assert_eq!(
+        r.net(),
+        [],
+        "no further sighting before the collection ends"
+    );
+    r.ms(2000);
+    let (id, body) = r.sync(A);
+    assert_eq!(body.sightings[0].location, None);
+    r.ok(id, SyncResponse::default());
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    r.ms(10_000);
+    assert_eq!(r.net(), []);
+}
+
+#[test]
+fn bodies_with_sightings_beside_uplinks_stay_below_65536_bytes() {
+    let mut r = Rig::with_config(phone(&[A]), &[A]);
+    r.ev(Event::Online(false));
+    for d in 0..10 {
+        let c = r.open(d, A, eid(d));
+        for i in 0..8 {
+            r.send(c, 0, i as u8 + 1, &msg(d * 8 + i, 1152));
+        }
+        r.close(c);
+        r.take();
+    }
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    r.ev(Event::Online(true));
+    let (mut ups, mut seen) = (0, 0);
+    for (_, q) in r.net() {
+        let NetRequest::Sync { body, .. } = q else {
+            panic!()
+        };
+        assert!(body.encode().unwrap().len() <= 65_536);
+        ups += body.uplinks.len();
+        seen += body.sightings.len();
+        assert!(body.sightings.iter().all(|s| s.location == Some(HERE)));
+    }
+    assert_eq!((ups, seen), (80, 10));
 }
 
 #[test]
@@ -2247,8 +2616,7 @@ fn random_events_keep_the_invariants() {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let c = Config {
             cache_bytes: 20_000,
-            send_location: true,
-            ..Config::default()
+            ..phone(&[A])
         };
         let mut r = Rig::new(c);
         let mut open: Vec<(ConnId, Vec<usize>, u8)> = vec![];
@@ -2269,6 +2637,11 @@ fn random_events_keep_the_invariants() {
                         claim: k.is_multiple_of(31),
                     };
                     r.hear(i, names[i as usize % 5], eid(i), f);
+                }
+                3 if k.is_multiple_of(4) => {
+                    let f = (!k.is_multiple_of(5)).then(|| fix(HERE, (k % 40) as u64));
+                    r.ev(Event::Position(f));
+                    r.g.wants_position();
                 }
                 3 => r.ms((k % 5000) as u64),
                 4 => r.ms((k % 400_000) as u64),

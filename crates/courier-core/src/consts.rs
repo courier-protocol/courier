@@ -113,6 +113,8 @@ pub const NAMES_PER_HINT: usize = 4;
 pub const SYNC_UPLINK_COLLECT: Duration = Duration::from_millis(100);
 pub const SYNC_SIGHTING_COLLECT: Duration = Duration::from_secs(2);
 pub const SIGHTING_INTERVAL_DEFAULT_S: u32 = 900;
+/// Longest time between the measurement of a position and the last reception of an EID.
+pub const LOCATION_MAX_AGE: Duration = Duration::from_secs(30);
 pub const SYNC_AFTER_STATUS2: Duration = Duration::from_secs(2);
 pub const SYNC_AFTER_STATUS2_MAX: u8 = 2;
 pub const DOWNLINK_SENDS_PER_EID: u8 = 3;

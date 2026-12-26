@@ -961,3 +961,21 @@ minutes. A development connection to the phone was active in this time.
 
 Open: a locked phone without a development connection, the delay, other phone models, a phone that moves past a device, several devices
 at the same time, and a new start of the app by the system.
+
+### R-17 The location rules per server are not measured (P2)
+
+Location: §6.2, §6.3, §8.9.
+
+A gateway sets the precision of its location for each server. It sends a
+location only if it measured the position at most 30 s before or after it
+received the EID. The rules are specified and implemented in
+courier-gateway. They are not measured with a phone.
+
+The rule of 30 s permits an error. A gateway in a vehicle moves several
+hundred metres in this time, and the accuracy does not include this
+distance. A gateway can also state an age that is too low, and a server
+cannot detect this.
+
+Proposal: Measure the time from the reception of an EID to the position on
+phones, in the foreground and in the background. Then decide if the
+accuracy must include the speed of the gateway.

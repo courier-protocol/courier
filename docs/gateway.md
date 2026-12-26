@@ -14,7 +14,8 @@ also need no account at a server.
 
 But you can see which servers the devices near you use. In the other direction,
 each server sees the internet address of your gateway and the time of the
-contact. The gateway program does not send your location.
+contact. The gateway program does not send your location. It has no option for
+it.
 
 A stranger can bring a device that names any server. For this case the gateway
 has two rules. It sends data only to a host that has a valid certificate for
