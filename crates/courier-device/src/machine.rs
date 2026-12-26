@@ -7,7 +7,7 @@ use crate::claim::Claim;
 use crate::queue::{
     proto_slot, proto_slots, Content, Kind, Queue, State, Uplink, CONTROLS, HEAD, SLOTS, TOKEN,
 };
-use crate::session::{Entry, Sent, Session, ENTRIES};
+use crate::session::{Entry, Sent, Session, ADV_SETS, ENTRIES};
 use crate::{
     limits, Application, BindingEvent, BindingId, Config, DeviceState, Error, Identity, UplinkId,
     UplinkResult,
@@ -84,7 +84,7 @@ struct Advertiser {
     /// counter at the next advertisement after a session.
     n: Option<u32>,
     /// Sets that the driver accepted. `None`: unknown.
-    active: Option<heapless::Vec<Advertising, ENTRIES>>,
+    active: Option<heapless::Vec<Advertising, ADV_SETS>>,
     entries: heapless::Vec<Entry, ENTRIES>,
     ready_since: Option<Instant>,
     retry: Option<Instant>,
@@ -1280,7 +1280,8 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
         let entries = self.entries(n);
         let connectable = self.is_connectable();
         let interval_us = self.interval_us();
-        let mut sets: heapless::Vec<Advertising, ENTRIES> = heapless::Vec::new();
+        let mut sets: heapless::Vec<Advertising, ADV_SETS> = heapless::Vec::new();
+        let mut wake = false;
         for e in &entries {
             let Some(b) = self.bindings[e.binding as usize].as_ref() else {
                 continue;
@@ -1299,6 +1300,7 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
                 }),
                 ..AdvFlags::v1()
             };
+            wake |= flags.data_ready;
             let mut a = Advertising {
                 data: [0; 31],
                 len: 0,
@@ -1308,6 +1310,17 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
             let p = AdvPayload::new(self.config.profile, flags, b.home.name.hint(), e.eid);
             a.len = adv::encode(self.config.profile, &p, &mut a.data) as u8;
             let _ = sets.push(a);
+        }
+        // Profile S has the UUID list in every advertisement.
+        if wake && connectable && self.config.profile == Profile::L {
+            let mut data = [0; 31];
+            let len = adv::encode_wake(&mut data) as u8;
+            let _ = sets.push(Advertising {
+                data,
+                len,
+                connectable,
+                interval_us,
+            });
         }
         self.adv.entries = entries;
         if self.adv.active.as_ref() != Some(&sets) {

@@ -119,7 +119,10 @@ impl Storage for Flash {
 #[derive(Default)]
 pub struct Ble {
     pub frames: Vec<Vec<u8>>,
+    /// The advertisements with a payload.
     pub sets: Vec<Advertising>,
+    /// The device also sends the wake advertisement.
+    pub wake: bool,
     /// Number of accepted calls with at least one set.
     pub adv_calls: usize,
     pub address: u32,
@@ -137,7 +140,9 @@ impl BlePeripheral for Ble {
         if self.fail_adv {
             return Err(());
         }
-        self.sets = sets.to_vec();
+        let wake = |s: &&Advertising| courier_core::adv::is_wake(&s.data[..s.len as usize]);
+        self.wake = sets.iter().any(|s| wake(&s));
+        self.sets = sets.iter().filter(|s| !wake(s)).copied().collect();
         if !sets.is_empty() {
             self.adv_calls += 1;
             self.adv_address = self.address;

@@ -25,8 +25,9 @@ pub const FATAL_PANIC: c_int = 1;
 /// The random number generator failed. The stack does not continue with weak random numbers.
 pub const FATAL_RANDOM: c_int = 2;
 
-/// Largest number of advertising sets in one call (`info` has at most 8 entries).
-pub const ADV_SETS_MAX: usize = courier_core::consts::INFO_ENTRIES_MAX;
+/// Largest number of advertising sets in one call (`info` has at most 8 entries), with the
+/// wake advertisement.
+pub const ADV_SETS_MAX: usize = courier_core::consts::INFO_ENTRIES_MAX + 1;
 
 /// One advertising set. Layout shared with C (`struct courier_adv_set`).
 #[repr(C)]

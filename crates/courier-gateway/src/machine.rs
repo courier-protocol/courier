@@ -63,6 +63,9 @@ struct Heard {
 }
 
 struct Attempt {
+    /// The device sent a wake advertisement. `hint` and `eid` are not known yet.
+    wake: bool,
+    rssi: Option<i16>,
     profile: Profile,
     hint: [u8; 4],
     eid: Eid,
@@ -116,6 +119,8 @@ pub struct Gateway<R: RngCore> {
     /// Hints of the names in valid `info` messages, with the time of the last one.
     known_hints: BTreeMap<[u8; 4], Instant>,
     unknown_connects: HourWindow<(Profile, [u8; 4])>,
+    /// Sessions after a wake advertisement in which the gateway accepted no uplink.
+    wake_useless: HourWindow<()>,
     new_checks: HourWindow<()>,
     new_failed: HourWindow<()>,
     new_domains: HourWindow<String>,
@@ -144,6 +149,7 @@ impl<R: RngCore> Gateway<R> {
             holds: BTreeMap::new(),
             known_hints: BTreeMap::new(),
             unknown_connects: HourWindow::new(),
+            wake_useless: HourWindow::new(),
             new_checks: HourWindow::new(),
             new_failed: HourWindow::new(),
             new_domains: HourWindow::new(),
@@ -376,6 +382,20 @@ impl<R: RngCore> Gateway<R> {
         out: &mut Vec<Action>,
     ) {
         let Some((profile, p)) = adv::parse(data) else {
+            if connectable && adv::is_wake(data) && self.wants_wake(addr, now) {
+                self.connecting.insert(
+                    addr,
+                    Attempt {
+                        wake: true,
+                        rssi,
+                        profile: Profile::L,
+                        hint: [0; 4],
+                        eid: Eid::full([0; 8]).truncated(),
+                        deadline: now.plus(CONNECT_TIMEOUT),
+                    },
+                );
+                out.push(Action::Connect { addr });
+            }
             return;
         };
         if !self.config.profiles.contains(&profile) {
@@ -393,6 +413,8 @@ impl<R: RngCore> Gateway<R> {
             self.connecting.insert(
                 addr,
                 Attempt {
+                    wake: false,
+                    rssi,
                     profile,
                     hint: p.hint,
                     eid: p.eid,
@@ -401,6 +423,21 @@ impl<R: RngCore> Gateway<R> {
             );
             out.push(Action::Connect { addr });
         }
+    }
+
+    /// The rules of Section 4.6 for a wake advertisement. It names neither the server nor the
+    /// device, so only the address, the connections and the useless sessions count.
+    fn wants_wake(&mut self, addr: BleAddr, now: Instant) -> bool {
+        self.wake_useless.prune(now);
+        self.config.wake
+            && self.sessions.len() + self.connecting.len() < self.config.max_connections
+            && !self.connecting.contains_key(&addr)
+            && !self.sessions.values().any(|s| s.addr == addr)
+            && self
+                .connect_retry
+                .get(&addr)
+                .is_none_or(|t| now.reached(*t))
+            && self.wake_useless.count_key(now, &()) < WAKE_USELESS_PER_HOUR as usize
     }
 
     fn hear(&mut self, eid: Eid, profile: Profile, hint: [u8; 4], rssi: Option<i16>, now: Instant) {
@@ -570,10 +607,9 @@ impl<R: RngCore> Gateway<R> {
                 d.delivery(a.eid).wakes += 1;
             }
         }
-        self.sessions.insert(
-            conn,
-            Session::new(conn, addr, a.profile, a.hint, a.eid, att_mtu, now),
-        );
+        let mut s = Session::new(conn, addr, a.profile, a.hint, a.eid, att_mtu, now);
+        s.wake = a.wake.then_some(a.rssi);
+        self.sessions.insert(conn, s);
     }
 
     fn end_session(&mut self, conn: ConnId, now: Instant) {
@@ -581,6 +617,13 @@ impl<R: RngCore> Gateway<R> {
             return;
         };
         self.stop_collecting(&s.offered, &s.entries, now);
+        if s.wake.is_some() {
+            // The advertisement has no EID for the hold-down, so the address takes its place.
+            self.connect_retry.insert(s.addr, now.plus(HOLD_DOWN));
+            if s.accepted == 0 {
+                self.wake_useless.record(now, ());
+            }
+        }
         let seq = self.cache.last_seq();
         // SPEC-GAP: Section 4.6 defines the hold-down for "a device with the same EID". A
         // device with several entries shows several EIDs. The hold-down covers all of them.
@@ -803,7 +846,12 @@ impl<R: RngCore> Gateway<R> {
         let Some(s) = self.sessions.get_mut(&conn) else {
             return false;
         };
-        if info
+        // A wake advertisement has no hint and no EID to compare. The first entry takes their place.
+        let wake = s.wake;
+        if let (Some(_), Some(e)) = (wake, info.entries.first()) {
+            s.hint = e.name.hint();
+            s.eid = Entry::new(e.name.clone(), e.eid, s.profile).adv_eid;
+        } else if info
             .find_advertised(&s.hint[..s.profile.hint_len()], &s.eid)
             .is_none()
         {
@@ -828,6 +876,9 @@ impl<R: RngCore> Gateway<R> {
                 old.map(|h| self.known_hints.remove(&h));
             }
             self.known_hints.insert(hint, now);
+            if let Some(rssi) = wake {
+                self.hear(e.adv_eid, Profile::L, hint, rssi, now);
+            }
             if let Some(h) = self.heard.get_mut(&e.adv_eid) {
                 if !h.info_names.contains(&e.name) && h.info_names.len() < INFO_ENTRIES_MAX {
                     h.info_names.push(e.name.clone());

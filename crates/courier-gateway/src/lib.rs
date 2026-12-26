@@ -52,6 +52,9 @@ pub struct RequestId(pub u64);
 pub struct Config {
     /// Profiles that the gateway scans for.
     pub profiles: Vec<Profile>,
+    /// The gateway connects after a wake advertisement (Section 4.1). For phones in the
+    /// background that do not receive the payload. Default false.
+    pub wake: bool,
     /// Size of the message cache in bytes (Section 6.7).
     pub cache_bytes: usize,
     /// The operator allows location in sightings (Section 6.3). Off by default.
@@ -82,6 +85,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             profiles: vec![Profile::L],
+            wake: false,
             cache_bytes: 4 * 1024 * 1024,
             send_location: false,
             coarse_location: true,

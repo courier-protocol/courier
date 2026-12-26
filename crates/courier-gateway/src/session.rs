@@ -74,6 +74,9 @@ pub(crate) struct Session {
     pub conn: ConnId,
     pub addr: BleAddr,
     pub profile: Profile,
+    /// The connection followed a wake advertisement (Section 4.1), with this signal strength.
+    /// `hint` and `eid` are valid after `info`.
+    pub wake: Option<Option<i16>>,
     pub hint: [u8; 4],
     pub eid: Eid,
     pub att_mtu: u16,
@@ -128,6 +131,7 @@ impl Session {
             conn,
             addr,
             profile,
+            wake: None,
             hint,
             eid,
             att_mtu,

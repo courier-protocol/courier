@@ -86,6 +86,8 @@ pub const CONN_BUDGET_IDLE_FLOOR: u8 = 6;
 pub const HOLD_DOWN: Duration = Duration::from_secs(60);
 pub const UNKNOWN_HINTS_PER_HOUR: u32 = 10;
 pub const UNKNOWN_HINT_CONNECTS_PER_HOUR: u32 = 3;
+/// Sessions per hour after a wake advertisement that gave the gateway no uplink.
+pub const WAKE_USELESS_PER_HOUR: u32 = 6;
 
 // --- Section 5 ------------------------------------------------------------------------------
 

@@ -516,3 +516,15 @@ fn control_interval_is_between_24_h_and_7_days() {
         assert_eq!(w.dev.core.control_interval(), hours(used), "{set} h");
     }
 }
+
+/// Phones in the background find the device by the wake advertisement. It is on air only while a
+/// connection is useful.
+#[test]
+fn wake_advertisement_only_with_a_queued_uplink() {
+    let (mut w, _s) = active();
+    idle_session(&mut w);
+    w.drop_link();
+    assert!(!w.ble.wake && w.ble.sets.len() == 1);
+    w.send(B0, b"1");
+    assert!(w.ble.wake && w.ble.sets.len() == 1);
+}

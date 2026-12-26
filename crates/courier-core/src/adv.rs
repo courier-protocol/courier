@@ -128,6 +128,29 @@ pub fn encode(profile: Profile, p: &AdvPayload, out: &mut [u8; 31]) -> usize {
     }
 }
 
+/// Length of the wake advertisement.
+pub const WAKE_LEN: usize = 21;
+
+/// Encodes the wake advertisement (Section 4.1): the flags and the list of service UUIDs with the
+/// UUID of Profile L. A phone in the background finds devices by this list only.
+pub fn encode_wake(out: &mut [u8; 31]) -> usize {
+    out[..5].copy_from_slice(&[0x02, 0x01, 0x06, 0x11, 0x07]);
+    for (o, b) in out[5..WAKE_LEN]
+        .iter_mut()
+        .zip(PROFILE_L_UUID128.iter().rev())
+    {
+        *o = *b;
+    }
+    WAKE_LEN
+}
+
+/// True for a wake advertisement. It has no payload, so [`parse`] returns `None` for it.
+pub fn is_wake(ad: &[u8]) -> bool {
+    let mut out = [0u8; 31];
+    let n = encode_wake(&mut out);
+    ad == &out[..n]
+}
+
 /// Finds the Courier service data in advertising data. Returns `None` for foreign or malformed
 /// data and for a version that this implementation does not support (Section 2.4).
 pub fn parse(ad: &[u8]) -> Option<(Profile, AdvPayload)> {
@@ -223,6 +246,18 @@ mod tests {
         assert_eq!((profile, p), (Profile::L, sample(Profile::L)));
         assert!(p.hint_matches(profile, &crate::ids::hint("iot.example.com")));
         assert!(!p.hint_matches(profile, &[0x7f, 0x26, 0x40, 0xb8]));
+    }
+
+    #[test]
+    fn wake_has_the_uuid_list_and_no_payload() {
+        let mut out = [0u8; 31];
+        let n = encode_wake(&mut out);
+        assert_eq!(
+            &out[..n],
+            &hx("0201061107828981e8c95230b78a41d2b65a9516c6")[..]
+        );
+        assert!(is_wake(&out[..n]) && !is_wake(&out[..n - 1]) && !is_wake(&out));
+        assert_eq!(parse(&out[..n]), None);
     }
 
     #[test]

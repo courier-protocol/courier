@@ -2476,3 +2476,74 @@ fn the_observer_sees_each_event_before_its_actions() {
     assert!(find("action Net") > find("event Frame"));
     assert_eq!(find("event Tick"), heard + 2);
 }
+
+fn wake_data() -> Vec<u8> {
+    let mut out = [0u8; 31];
+    let n = courier_core::adv::encode_wake(&mut out);
+    out[..n].to_vec()
+}
+
+fn wake(r: &mut Rig, a: BleAddr) -> bool {
+    r.out.clear();
+    r.ev(Event::Advertisement {
+        addr: a,
+        data: &wake_data(),
+        rssi: Some(-60),
+        connectable: true,
+    });
+    r.out.contains(&Action::Connect { addr: a })
+}
+
+#[test]
+fn a_wake_advertisement_needs_the_setting() {
+    assert!(!wake(&mut Rig::with(&[A]), addr(1)));
+}
+
+/// The device gives the server and the EID in `info`, and the uplink goes to that server.
+#[test]
+fn a_wake_advertisement_carries_an_uplink() {
+    let c = Config {
+        wake: true,
+        ..Config::default()
+    };
+    let mut r = Rig::with_config(c, &[A]);
+    assert!(wake(&mut r, addr(1)));
+    // The attempt runs already.
+    r.out.clear();
+    assert!(!wake(&mut r, addr(1)));
+    r.out.push(Action::Connect { addr: addr(1) });
+    let conn = r.open_info(1, &[(A, eid(7))]);
+    r.send(conn, 0, 1, &msg(1, 60));
+    assert_eq!(r.frames(conn), [Rx::Ack(1)]);
+    r.close(conn);
+    r.ms(3000);
+    let (_, body) = r.sync(A);
+    assert_eq!(body.uplinks.len(), 1);
+    // The hold-down applies to the address.
+    assert!(!wake(&mut r, addr(1)));
+    r.run(HOLD_DOWN);
+    assert!(wake(&mut r, addr(1)));
+}
+
+/// Devices that wake the phone for nothing cannot keep it busy.
+#[test]
+fn useless_wake_sessions_are_limited() {
+    let c = Config {
+        wake: true,
+        ..Config::default()
+    };
+    let mut r = Rig::with_config(c, &[A]);
+    for i in 0..WAKE_USELESS_PER_HOUR as u16 {
+        assert!(wake(&mut r, addr(i)));
+        let conn = ConnId(u64::from(i));
+        r.ev(Event::Connected {
+            addr: addr(i),
+            conn,
+            att_mtu: 247,
+        });
+        r.ev(Event::Disconnected { conn });
+    }
+    assert!(!wake(&mut r, addr(100)));
+    r.run(Duration::from_hours(1));
+    assert!(wake(&mut r, addr(101)));
+}

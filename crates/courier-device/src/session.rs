@@ -12,6 +12,8 @@ use courier_core::time::{Duration, Instant};
 
 /// Largest number of entries: `EID(n)` and `EID_hs` per binding.
 pub(crate) const ENTRIES: usize = limits::BINDINGS * 2;
+/// One advertising set per entry, and the wake advertisement.
+pub(crate) const ADV_SETS: usize = ENTRIES + 1;
 /// Uplinks from the queue without ACK or NACK. The other places of the limit of Section 4.3 stay
 /// free for responses to downlink requests, of which a binding has at most 4.
 const UPLINKS_UNACKED: usize = 4;
