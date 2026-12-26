@@ -202,7 +202,7 @@ KB per second.
 
 If you find a result that this page does not have, report it with the board, the
 gateway and the distance. The public repository is
-[on Codeberg](https://codeberg.org/fschuette/courier).
+[on GitHub](https://github.com/courier-protocol/courier).
 
 Do not write the details of a security problem into a public issue. The project
 has not published an address for private reports yet. Ask the maintainers for one
