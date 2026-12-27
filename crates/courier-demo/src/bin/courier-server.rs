@@ -36,14 +36,7 @@ async fn main() -> Result<(), Error> {
     let timers = demo.clone();
     tokio::spawn(async move {
         loop {
-            match timers.tick() {
-                Ok(wait) => tokio::time::sleep(wait).await,
-                Err(e) => {
-                    // The state in memory can be half changed. The process ends.
-                    eprintln!("{e}");
-                    std::process::exit(1);
-                }
-            }
+            tokio::time::sleep(timers.tick()).await;
         }
     });
     let sender = demo.clone();

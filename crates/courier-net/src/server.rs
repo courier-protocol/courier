@@ -15,7 +15,7 @@ use courier_core::consts::{WELL_KNOWN_PATH_TBD, WELL_KNOWN_SYNC_PATH_TBD};
 use courier_core::sync::Consent;
 use courier_core::Instant;
 use courier_server::store::Store;
-use courier_server::{Application, Server, SourcePrefix, SyncReply};
+use courier_server::{Handler, Server, SourcePrefix, SyncReply};
 use rand_core::{CryptoRng, RngCore};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -37,12 +37,6 @@ pub trait Service: Send + Sync + 'static {
     /// Total size and the bytes from `start` to `end`, limited to the size.
     fn blob_data(&self, id: &[u8; 16], start: usize, end: usize) -> Option<(usize, Vec<u8>)>;
 }
-
-/// A panic happened while the server was locked. Its state in memory can be half changed.
-/// The program has to stop and start the server again from its store.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the server stopped after a panic; restart it from its store")]
-pub struct Stopped;
 
 /// One blob outside the lock of the server.
 struct CachedBlob {
@@ -91,7 +85,7 @@ pub struct Shared<R: RngCore + CryptoRng, S: Store, A> {
     epoch_ms: u64,
 }
 
-impl<R: RngCore + CryptoRng, S: Store, A: Application> Shared<R, S, A> {
+impl<R: RngCore + CryptoRng, S: Store, A: Handler<S::Tx>> Shared<R, S, A> {
     pub fn new(server: Server<R, S>, app: A) -> Self {
         // The clock of the server continues after a restart, because the store has times.
         let epoch = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -114,38 +108,35 @@ impl<R: RngCore + CryptoRng, S: Store, A: Application> Shared<R, S, A> {
 
     /// Access for the operator and the application. Afterwards the copies outside the lock
     /// follow the settings and the blobs of the server.
-    pub fn with<T>(
-        &self,
-        f: impl FnOnce(&mut Server<R, S>, &mut A, Instant) -> T,
-    ) -> Result<T, Stopped> {
-        let mut guard = self.lock()?;
+    pub fn with<T>(&self, f: impl FnOnce(&mut Server<R, S>, &mut A, Instant) -> T) -> T {
+        let mut guard = self.lock();
         let (server, app) = &mut *guard;
         let out = f(server, app, self.now());
         let mut public = self.public.write().unwrap_or_else(PoisonError::into_inner);
         public.follow(server);
-        Ok(out)
+        out
     }
 
     /// Runs the timers of the server. Call it again after the returned time.
-    pub fn tick(&self) -> Result<Duration, Stopped> {
-        let mut guard = self.lock()?;
+    pub fn tick(&self) -> Duration {
+        let mut guard = self.lock();
         let (s, app) = &mut *guard;
         let now = self.now();
         s.tick(now, app);
         let next = s.next_deadline().map(|t| t.since(now).as_millis());
-        Ok(Duration::from_millis(
-            next.unwrap_or(60_000).clamp(1000, 60_000),
-        ))
+        Duration::from_millis(next.unwrap_or(60_000).clamp(1000, 60_000))
     }
 
-    /// `true` after a panic under the lock. All later calls fail with [`Stopped`].
-    pub fn is_stopped(&self) -> bool {
-        self.inner.is_poisoned()
-    }
-
-    /// A poisoned lock is never opened again: the state behind it can be half changed.
-    fn lock(&self) -> Result<Locked<'_, R, S, A>, Stopped> {
-        self.inner.lock().map_err(|_| Stopped)
+    /// After a panic under the lock the server loads its state from the store again. The
+    /// application keeps its own state, so it must stay usable after a panic in one of its functions.
+    fn lock(&self) -> Locked<'_, R, S, A> {
+        self.inner.lock().unwrap_or_else(|poisoned| {
+            log::error!("a panic happened under the lock of the server; it continues");
+            self.inner.clear_poison();
+            let mut guard = poisoned.into_inner();
+            guard.0.distrust_memory();
+            guard
+        })
     }
 
     fn blob(&self, id: &[u8; 16]) -> Option<Arc<CachedBlob>> {
@@ -158,24 +149,19 @@ impl<R, S, A> Service for Shared<R, S, A>
 where
     R: RngCore + CryptoRng + Send + 'static,
     S: Store + Send + 'static,
-    A: Application + Send + 'static,
+    A: Handler<S::Tx> + Send + 'static,
 {
     fn consent(&self) -> Consent {
         let public = self.public.read().unwrap_or_else(PoisonError::into_inner);
         public.consent.clone()
     }
     fn sync(&self, source: IpAddr, body: &[u8]) -> SyncReply {
-        let Ok(mut guard) = self.lock() else {
-            log::error!("sync refused: the server stopped after a panic");
-            return SyncReply::Overloaded { retry_after_s: 60 };
-        };
+        let mut guard = self.lock();
         let (server, app) = &mut *guard;
         server.sync(self.now(), source, body, app)
     }
     fn sync_body_max(&self) -> usize {
-        let limit = self
-            .lock()
-            .map_or(0, |g| g.0.config().limits.sync_body_bytes);
+        let limit = self.lock().0.config().limits.sync_body_bytes;
         limit.max(courier_core::consts::SYNC_BODY_MIN_ACCEPTED)
     }
     fn blob_map(&self, id: &[u8; 16]) -> Option<Vec<u8>> {

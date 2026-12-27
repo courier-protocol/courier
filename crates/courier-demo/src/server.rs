@@ -134,7 +134,7 @@ pub fn request(
         .payload(text.as_bytes())
         .map_err(|_| "path or text too long")?;
     server
-        .with(|s, _, now| s.send_request(now, device, code, &body[..n], SendOptions::default()))?
+        .with(|s, _, now| s.send_request(now, device, code, &body[..n], SendOptions::default()))
         .map_err(|e| format!("the server refused the request: {e:?}").into())
 }
 
@@ -143,7 +143,7 @@ pub fn register(server: &Demo, line: &str) -> Result<DeviceId, Error> {
     let credential = line.trim().trim_start_matches("courier-registration:1:");
     let credential = hex::decode(credential).map_err(|_| "no registration line")?;
     server
-        .with(|s, _, _| s.add_device(&credential))?
+        .with(|s, _, _| s.add_device(&credential))
         .map_err(|e| format!("device credential: {e:?}").into())
 }
 
@@ -177,7 +177,7 @@ pub fn offer(
         .with(|s, _, now| {
             s.add_blob(blob)?;
             s.offer_firmware(now, device, &offer, SendOptions::default())
-        })?
+        })
         .map_err(|e| format!("the server refused the offer: {e:?}").into())
 }
 
@@ -195,7 +195,7 @@ pub fn command(server: &Demo, device: &mut DeviceId, line: &str) -> Result<Strin
             return Ok(format!("device {}", hex(device)));
         }
         "/status" => {
-            let s = server.with(|s, _, _| s.device_status(device))?;
+            let s = server.with(|s, _, _| s.device_status(device));
             let s = s.map_err(|e| format!("{e:?}"))?;
             return Ok(format!(
                 "status of {}: context {}, {} open requests",
@@ -225,7 +225,7 @@ pub fn command(server: &Demo, device: &mut DeviceId, line: &str) -> Result<Strin
                 sequence: first.parse()?,
             };
             server
-                .with(|s, _, now| s.control_firmware(now, device, control, SendOptions::default()))?
+                .with(|s, _, now| s.control_firmware(now, device, control, SendOptions::default()))
                 .map_err(|e| format!("the server refused the request: {e:?}"))?
         }
         _ if name.starts_with('/') => return Err(format!("unknown command {name}").into()),

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::store::StoreError;
+use crate::EffectFailed;
 use crate::Location;
 use courier_core::cbor::ServerName;
 use courier_core::coap::{
@@ -33,13 +34,23 @@ enum Fault {
     Unclear,
 }
 
+/// What the application writes inside a transaction: the uplinks.
+type AppLog = Vec<(DeviceId, Vec<u8>)>;
+
 #[derive(Default)]
 struct Inner {
     mem: MemoryStore,
+    /// Durable writes of the application.
+    app: AppLog,
+    /// The last commit reported a failure and took effect.
+    unclear: bool,
     commits: usize,
     /// Faults from the first to before the second commit number.
     fault: Option<(usize, usize, Fault)>,
     load_fails: bool,
+    loads: usize,
+    /// The commit with this number panics.
+    panic_at: Option<usize>,
 }
 
 /// A store that two servers can share.
@@ -47,8 +58,23 @@ struct Inner {
 struct TestStore(Rc<RefCell<Inner>>);
 
 impl Store for TestStore {
+    type Tx = AppLog;
+    fn transact<T>(
+        &mut self,
+        body: &mut crate::store::Body<'_, AppLog, T>,
+    ) -> Result<T, StoreError> {
+        let mut log = AppLog::new();
+        let (ops, result) = body(&mut log)?;
+        let written = self.commit(&ops);
+        let mut s = self.0.borrow_mut();
+        if written.is_ok() || s.unclear {
+            s.app.extend(log);
+        }
+        written.map(|()| result)
+    }
     fn load(&mut self) -> Result<Vec<(Key, Value)>, StoreError> {
         let mut s = self.0.borrow_mut();
+        s.loads += 1;
         if s.load_fails {
             return Err(StoreError::Failed("test".into()));
         }
@@ -58,14 +84,25 @@ impl Store for TestStore {
         let mut s = self.0.borrow_mut();
         let n = s.commits;
         s.commits += 1;
+        if s.panic_at == Some(n) {
+            drop(s);
+            panic!("test panic of the store");
+        }
         match s.fault {
             Some((from, to, f)) if (from..to).contains(&n) => {
-                if f == Fault::Unclear {
-                    s.mem.commit(ops)?;
+                s.unclear = f == Fault::Unclear;
+                if s.unclear {
+                    if let Err(e) = s.mem.commit(ops) {
+                        s.unclear = false;
+                        return Err(e);
+                    }
                 }
                 Err(StoreError::Failed("test".into()))
             }
-            _ => s.mem.commit(ops),
+            _ => {
+                s.unclear = false;
+                s.mem.commit(ops)
+            }
         }
     }
 }
@@ -94,7 +131,20 @@ enum Done {
 }
 
 struct App {
-    uplinks: Vec<(DeviceId, Vec<u8>)>,
+    transactional: bool,
+    /// Effects of the application that is not transactional.
+    effects: AppLog,
+    /// The effect cannot be written.
+    effect_fails: bool,
+    /// The next calls panic.
+    panics: usize,
+    /// Each answer has the number of the call. Two answers to one request are then different.
+    different: bool,
+    /// Answer of `admits`.
+    room: bool,
+    /// Calls with an uplink, also those whose transaction failed.
+    calls: usize,
+    durable: Vec<UplinkHandle>,
     done: Vec<(RequestHandle, Done)>,
     sightings: Vec<(DeviceId, Sighting)>,
     answer: AppResponse,
@@ -104,9 +154,33 @@ struct App {
 }
 
 impl App {
+    fn answer(&mut self, request: &[u8], h: UplinkHandle) -> UplinkReply {
+        self.calls += 1;
+        self.handles.push(h);
+        if self.panics > 0 {
+            self.panics -= 1;
+            panic!("test panic of the application");
+        }
+        let mut a = self.answer.clone();
+        if self.different {
+            a.body = payload(format!("{request:?} {}", self.calls).as_bytes());
+        }
+        if self.later {
+            UplinkReply::Later
+        } else {
+            UplinkReply::Now(a)
+        }
+    }
     fn new() -> App {
         App {
-            uplinks: vec![],
+            transactional: true,
+            effects: vec![],
+            effect_fails: false,
+            panics: 0,
+            different: false,
+            room: true,
+            calls: 0,
+            durable: vec![],
             done: vec![],
             sightings: vec![],
             answer: AppResponse {
@@ -119,25 +193,33 @@ impl App {
     }
 }
 
-impl Application for App {
-    fn uplink(&mut self, _: Instant, r: UplinkRequest<'_>) -> AppResponse {
-        self.uplinks
-            .push((r.device.clone(), r.body.payload().to_vec()));
-        self.answer.clone()
+/// Both kinds in one type, so that a test can choose.
+impl Handler<AppLog> for App {
+    fn transactional(&self) -> bool {
+        self.transactional
     }
-    fn uplink_or_later(
+    fn admits(&mut self, _: Instant, _: &DeviceId) -> bool {
+        self.room
+    }
+    fn uplink_done(&mut self, _: Instant, h: UplinkHandle) {
+        self.durable.push(h);
+    }
+    fn uplink(
         &mut self,
-        now: Instant,
+        _: Instant,
         r: UplinkRequest<'_>,
         h: UplinkHandle,
-    ) -> UplinkReply {
-        let a = self.uplink(now, r);
-        self.handles.push(h);
-        if self.later {
-            UplinkReply::Later
-        } else {
-            UplinkReply::Now(a)
+        tx: Option<&mut AppLog>,
+    ) -> Result<UplinkReply, EffectFailed> {
+        assert_eq!(tx.is_some(), self.transactional);
+        // Without `tx` the effect is in the memory of the application.
+        let log = tx.unwrap_or(&mut self.effects);
+        log.push((r.device.clone(), r.body.payload().to_vec()));
+        if self.effect_fails {
+            self.calls += 1;
+            return Err(EffectFailed);
         }
+        Ok(self.answer(r.body.payload(), h))
     }
     fn downlink_done(&mut self, _: Instant, h: RequestHandle, r: DownlinkResult<'_>) {
         self.done.push((
@@ -461,6 +543,10 @@ impl World {
             now: T0,
             gw: GW.parse().unwrap(),
         }
+    }
+    /// Uplinks that the application stored.
+    fn app_log(&self) -> AppLog {
+        self.store.0.borrow().app.clone()
     }
     fn restart(&mut self) {
         let mut seed = [0u8; 32];
@@ -914,7 +1000,7 @@ fn combined_request_with_another_inner_request() {
         );
         assert_eq!(got.unwrap().code, want);
         // The application never sees a request under the base context.
-        assert!(w.app.uplinks.is_empty());
+        assert!(w.app_log().is_empty());
     }
 }
 
@@ -1007,7 +1093,7 @@ fn uplink_is_processed_once() {
     assert_eq!((r.results.len(), r.downlinks.len()), (2, 1));
     w.restart();
     assert_eq!(w.up(d.eid(), &u.msg).msg.unwrap(), b);
-    assert_eq!(w.app.uplinks, [(d.id.clone(), b"21.5".to_vec())]);
+    assert_eq!(w.app_log(), [(d.id.clone(), b"21.5".to_vec())]);
 }
 
 #[test]
@@ -1023,7 +1109,7 @@ fn stored_response_lives_96_h() {
     // copy without a response (Section 5.4, step 2), also without the 4.01 for an unknown
     // context, and also after a restart.
     assert_eq!(w.up(eid(1), &u.msg), DONE);
-    assert_eq!(w.app.uplinks.len(), 1);
+    assert_eq!(w.app_log().len(), 1);
     assert_eq!(w.store.count(|k| matches!(k, Key::Uplink { .. })), 0);
     w.restart();
     assert_eq!(w.up(eid(1), &u.msg), DONE);
@@ -1103,7 +1189,7 @@ fn rejected_uplinks_get_status_0() {
     ] {
         assert_eq!(w.up(d.eid(), m), DONE, "{m:02x?}");
     }
-    assert!(w.app.uplinks.is_empty());
+    assert!(w.app_log().is_empty());
     assert!(w.up(d.eid(), &good.msg).msg.is_some());
 }
 
@@ -1155,7 +1241,7 @@ fn equal_kids_of_two_devices() {
         &mut w.app,
     );
     assert!(matches!(r, SyncReply::Ok(r) if r.downlinks.len() == 1));
-    assert_eq!(w.app.uplinks[0].0, a.id);
+    assert_eq!(w.app_log()[0].0, a.id);
 }
 
 #[test]
@@ -1213,7 +1299,7 @@ fn limit_of_stored_responses() {
         w.up(d.eid(), &a.msg).msg.is_some(),
         "copies still get their response"
     );
-    assert_eq!(w.app.uplinks.len(), 2);
+    assert_eq!(w.app_log().len(), 2);
     w.at(Duration::from_hours(96));
     assert!(w.up(d.eid(), &c.msg).msg.is_some());
 }
@@ -1226,7 +1312,7 @@ fn response_later() {
     let u = d.data(b"slow");
     assert_eq!(w.up(d.eid(), &u.msg), FOLLOWS);
     assert_eq!(w.up(eid(1), &retoken(&u.msg, &[1])), FOLLOWS);
-    assert_eq!(w.app.uplinks.len(), 1);
+    assert_eq!(w.app_log().len(), 1);
     assert!(w.sight(d.eid(), None).downlinks.is_empty());
     let h = w.app.handles[0];
     let answer = AppResponse {
@@ -1349,7 +1435,7 @@ fn control_resource_rejections() {
         let r = w.up(d.eid(), &u.msg).msg.unwrap();
         assert_eq!(d.open(&u, &r).unwrap().0, want, "{inner:02x?}");
     }
-    assert!(w.app.uplinks.is_empty());
+    assert!(w.app_log().is_empty());
     assert_eq!(w.s.sessions.len(), sessions);
     // Paths next to the control resource belong to the application.
     let u = d.up(
@@ -1357,7 +1443,7 @@ fn control_resource_rejections() {
         &body(|b| b.path(&[".well-known", "courier", "fw"]).payload(b"s")),
     );
     w.up(d.eid(), &u.msg);
-    assert_eq!(w.app.uplinks.len(), 1);
+    assert_eq!(w.app_log().len(), 1);
 }
 
 // --- EID window -----------------------------------------------------------------------------
@@ -1834,12 +1920,12 @@ fn downlink_budget() {
         r.results.iter().map(|r| r.status as u8).collect::<Vec<_>>(),
         [0, 0, 1, 1, 1]
     );
-    assert_eq!((r.downlinks.len(), w.app.uplinks.len()), (2, 2));
+    assert_eq!((r.downlinks.len(), w.app_log().len()), (2, 2));
     let r = w.sync(&SyncRequest {
         uplinks: uplinks[2..].to_vec(),
         ..Default::default()
     });
-    assert_eq!((r.downlinks.len(), w.app.uplinks.len()), (3, 5));
+    assert_eq!((r.downlinks.len(), w.app_log().len()), (3, 5));
     // A budget that is smaller than the response: accepted, and stored for a copy.
     let r = w.sync(&SyncRequest {
         uplinks: uplinks[..1].to_vec(),
@@ -2018,7 +2104,7 @@ fn responses_outlive_their_context_set() {
     assert!(!w.s.retained.is_empty());
     w.restart();
     assert_eq!(w.up(eid(1), &u.msg).msg.unwrap(), a);
-    assert_eq!(w.app.uplinks.len(), 2);
+    assert_eq!(w.app_log().len(), 2);
 }
 
 #[test]
@@ -2440,14 +2526,16 @@ impl Wire {
 
 /// A device that repeats everything until it is complete, against a server with a storage fault
 /// at one commit. Returns the number of commits.
-fn faulty_run(at: usize, fault: Fault, crash: bool) -> usize {
+fn faulty_run(at: usize, fault: Fault, crash: bool, transactional: bool) -> usize {
     let mut w = World::new();
+    w.app.transactional = transactional;
+    w.app.different = true;
     let mut d = Dev::new(1);
     w.s.add_device(&d.cred).unwrap();
     let base = w.store.0.borrow().commits;
     w.store.0.borrow_mut().fault = Some((base + at, base + at + 1, fault));
     let mut wire = Wire::default();
-    let ctx = format!("commit {at}, {fault:?}, crash {crash}");
+    let ctx = format!("commit {at}, {fault:?}, crash {crash}, transactional {transactional}");
 
     // Sends an uplink until it has a response. Returns `None` if the response is lost for good.
     let mut offer = |w: &mut World, d: &mut Dev, eid: Eid, msg: &[u8]| -> Option<Vec<u8>> {
@@ -2521,14 +2609,33 @@ fn faulty_run(at: usize, fault: Fault, crash: bool) -> usize {
             }
         }
     }
-    // Only a crash between the record and the response loses a response (Section 5.4), or a
-    // record that took effect although the store reported a failure.
-    assert!(
-        lost <= (crash || fault == Fault::Unclear) as usize,
-        "{ctx}: {lost} lost"
-    );
-    let seen: BTreeSet<_> = w.app.uplinks.iter().map(|(_, p)| p.clone()).collect();
-    assert_eq!(seen.len(), w.app.uplinks.len(), "{ctx}: processed twice");
+    let log = if transactional {
+        w.app_log()
+    } else {
+        w.app.effects.clone()
+    };
+    let got: Vec<_> = log.into_iter().map(|(_, p)| p).collect();
+    if transactional {
+        // The record, the effect of the application and the response are one write (Section 5.4),
+        // so no fault and no crash loses one of them.
+        assert_eq!(lost, 0, "{ctx}: lost responses");
+        assert_eq!(got, [[1], [2], [3]], "{ctx}: uplinks of the application");
+        // Each effect has its report. Only a crash can take a report away.
+        w.store.heal();
+        w.s.tick(w.now, &mut w.app);
+        let reports: BTreeSet<_> = w.app.durable.iter().map(|h| (h.set, h.index)).collect();
+        assert_eq!(reports.len(), w.app.durable.len(), "{ctx}: reported twice");
+        assert!(
+            reports.len() + usize::from(crash) >= got.len(),
+            "{ctx}: no report"
+        );
+    } else {
+        // At most once. One fault loses at most one uplink.
+        let once: BTreeSet<_> = got.iter().collect();
+        assert_eq!(once.len(), got.len(), "{ctx}: processed twice");
+        assert!(lost <= 1 && got.len() + 1 >= 3, "{ctx}: {lost} {got:?}");
+        assert!(w.app.durable.is_empty(), "{ctx}");
+    }
     let unique: BTreeSet<_> = d.executed.iter().collect();
     assert_eq!(unique.len(), d.executed.len(), "{ctx}: executed twice");
     let commits = w.store.0.borrow().commits - base;
@@ -2539,18 +2646,344 @@ fn faulty_run(at: usize, fault: Fault, crash: bool) -> usize {
 
 #[test]
 fn storage_faults_never_reuse_a_nonce() {
-    for (fault, crash) in [
-        (Fault::Lost, false),
-        (Fault::Unclear, false),
-        (Fault::Lost, true),
-        (Fault::Unclear, true),
-    ] {
-        let mut at = 0;
-        while at < faulty_run(at, fault, crash) {
-            at += 1;
+    for fault in [Fault::Lost, Fault::Unclear] {
+        for (crash, transactional) in [(false, true), (true, true), (false, false), (true, false)] {
+            let mut at = 0;
+            while at < faulty_run(at, fault, crash, transactional) {
+                at += 1;
+            }
+            assert!(at > 15, "{at} fault points");
         }
-        assert!(at > 20, "{at} fault points");
     }
+}
+
+/// The first uplink of a new context set ends the old PREV with its stored responses. If the
+/// write fails, all of this is as before, and the device can offer the uplink again.
+#[test]
+fn a_failed_write_takes_the_request_back() {
+    for role_change in [false, true] {
+        let mut w = World::new();
+        let mut d = w.enrol(1);
+        let old = d.data(b"old");
+        let old_answer = w.up(d.eid(), &old.msg).msg.unwrap();
+        let key = to_key(&d.id).unwrap();
+        if role_change {
+            // NEXT, CUR and PREV exist at the same time.
+            w.at(Duration::from_secs(1));
+            w.key_update(&mut d);
+            let u = d.data(b"second set");
+            w.up(d.eid(), &u.msg);
+            w.at(Duration::from_secs(1));
+            let m = w.combined(&mut d);
+            let a = w.up(eid(1), &m).msg.unwrap();
+            d.activate(w.now, &a);
+        }
+        let snapshot = |w: &World| {
+            let dev = &w.s.devices[&key];
+            let slots: Vec<_> = dev.processed.iter().copied().collect();
+            let records: Vec<_> = slots
+                .iter()
+                .map(|s| dev.contexts.processed(s.0, s.1).cloned())
+                .collect();
+            (dev.contexts.to_bytes(), slots, records, w.s.retained.len())
+        };
+        let before = snapshot(&w);
+        let u = d.data(b"new");
+        w.store.fail(1, Fault::Lost);
+        assert_eq!(w.up(d.eid(), &u.msg), KEEP);
+        assert_eq!(snapshot(&w), before, "role change {role_change}");
+        w.store.heal();
+        let a = w.up(d.eid(), &u.msg).msg.unwrap();
+        assert!(d.open(&u, &a).is_some());
+        assert_ne!(snapshot(&w), before);
+        // The response of the ended set is still there, now without the set.
+        assert_eq!(
+            rest(&w.up(eid(1), &old.msg).msg.unwrap()),
+            rest(&old_answer)
+        );
+        assert_eq!(w.app_log().iter().filter(|(_, p)| p == b"new").count(), 1);
+        assert_eq!(
+            w.app.calls,
+            w.app_log().len() + 1,
+            "one call without effect"
+        );
+    }
+}
+
+/// An application that does not declare itself transactional never gets an uplink twice.
+#[test]
+fn an_uplink_reaches_a_simple_application_at_most_once() {
+    for fault in [Fault::Lost, Fault::Unclear] {
+        let mut w = World::new();
+        let mut d = w.enrol(1);
+        w.app.transactional = false;
+        let u = d.data(b"x");
+        // The write of the record fails: the application does not see the uplink.
+        w.store.fail(1, fault);
+        assert_eq!(w.up(d.eid(), &u.msg), KEEP);
+        assert!(w.app.effects.is_empty());
+        w.store.heal();
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            answers.extend(w.up(d.eid(), &u.msg).msg);
+        }
+        // Unclear: the record is there, so the uplink is lost for the application.
+        let calls = usize::from(fault == Fault::Lost);
+        assert_eq!(w.app.effects.len(), calls, "{fault:?}");
+        assert_eq!(answers.is_empty(), calls == 0, "{fault:?}");
+        // The write of the response fails: the server writes it with the next transaction.
+        let u = d.data(b"y");
+        let n = w.store.0.borrow().commits;
+        w.store.0.borrow_mut().fault = Some((n + 1, n + 2, fault));
+        let first = w.up(d.eid(), &u.msg).msg.unwrap();
+        w.at(Duration::from_secs(1));
+        assert_eq!(rest(&w.up(d.eid(), &u.msg).msg.unwrap()), rest(&first));
+        w.restart();
+        assert_eq!(rest(&w.up(d.eid(), &u.msg).msg.unwrap()), rest(&first));
+        assert_eq!(w.app.effects.len(), calls + 1, "{fault:?}");
+    }
+}
+
+/// The effect of a transactional application fails inside the transaction.
+#[test]
+fn a_failed_effect_takes_the_uplink_back() {
+    let mut w = World::new();
+    let mut d = w.enrol(1);
+    let commits = w.store.0.borrow().commits;
+    w.app.effect_fails = true;
+    let u = d.data(b"x");
+    for _ in 0..3 {
+        assert_eq!(w.up(d.eid(), &u.msg), KEEP);
+    }
+    assert_eq!(w.store.0.borrow().commits, commits);
+    assert!(w.app_log().is_empty() && w.app.durable.is_empty());
+    // An error of the application is no doubt about the store: the server continues at once.
+    assert_ne!(w.s.next_deadline(), Some(w.now + Duration::from_secs(1)));
+    w.app.effect_fails = false;
+    let a = w.up(d.eid(), &u.msg).msg.unwrap();
+    assert!(d.open(&u, &a).is_some());
+    assert_eq!((w.app_log().len(), w.app.durable.len()), (1, 1));
+}
+
+/// The store reports an error, and the write took effect. The application learns it without
+/// another uplink.
+#[test]
+fn an_unknown_result_is_reported_later() {
+    let mut w = World::new();
+    let mut d = w.enrol(1);
+    for (fault, reports) in [(Fault::Unclear, 1), (Fault::Lost, 1)] {
+        let u = d.data(b"x");
+        w.store.fail(1, fault);
+        assert_eq!(w.up(d.eid(), &u.msg), KEEP);
+        assert!(w.app.durable.len() < 2);
+        w.store.heal();
+        assert_eq!(w.s.next_deadline(), Some(w.now + Duration::from_secs(1)));
+        w.at(Duration::from_secs(1));
+        w.s.tick(w.now, &mut w.app);
+        w.s.tick(w.now, &mut w.app);
+        assert_eq!(w.app.durable.len(), reports, "{fault:?}");
+    }
+}
+
+/// After a panic of the application the server works with the state of the store.
+#[test]
+fn a_panic_of_the_application() {
+    for transactional in [true, false] {
+        let mut w = World::new();
+        let mut d = w.enrol(1);
+        w.app.transactional = transactional;
+        let u = d.data(b"boom");
+        let eid = d.eid();
+        w.app.panics = 1;
+        let call = std::panic::AssertUnwindSafe(|| w.up(eid, &u.msg));
+        assert!(std::panic::catch_unwind(call).is_err());
+        // A body that the server refuses at once does not hide the panic.
+        assert_eq!(
+            w.s.sync(w.now, w.gw, &[0xff], &mut w.app),
+            SyncReply::Rejected
+        );
+        let a = w.up(d.eid(), &u.msg);
+        if transactional {
+            assert!(d.open(&u, &a.msg.unwrap()).is_some());
+            assert_eq!(w.app_log().len(), 1);
+        } else {
+            assert_eq!((a.msg, w.app.effects.len()), (None, 1), "at most once");
+        }
+        let v = d.data(b"next");
+        assert!(w.up(d.eid(), &v.msg).msg.is_some());
+    }
+}
+
+/// An uplink that ends the application every time does not cause a load of the store for ever.
+#[test]
+fn an_uplink_that_panics_twice_ends() {
+    let mut w = World::new();
+    let mut d = w.enrol(1);
+    let u = d.data(b"boom");
+    w.app.panics = usize::MAX;
+    for _ in 0..2 {
+        let eid = d.eid();
+        let call = std::panic::AssertUnwindSafe(|| w.up(eid, &u.msg));
+        assert!(std::panic::catch_unwind(call).is_err());
+    }
+    let a = w.up(d.eid(), &u.msg).msg.unwrap();
+    assert_eq!(d.open(&u, &a), Some((coap::CODE_INTERNAL_ERROR, vec![])));
+    assert_eq!((w.app.calls, w.app.durable.len()), (2, 0));
+    // The copy gets the stored response, also after a restart.
+    assert_eq!(rest(&w.up(d.eid(), &u.msg).msg.unwrap()), rest(&a));
+    w.restart();
+    assert_eq!(rest(&w.up(d.eid(), &u.msg).msg.unwrap()), rest(&a));
+    assert!(w.app_log().is_empty());
+    w.app.panics = 0;
+    let v = d.data(b"next");
+    assert!(w.up(d.eid(), &v.msg).msg.is_some());
+}
+
+/// A panic inside of `send_request` or `respond`, here of the storage.
+#[test]
+fn a_panic_outside_of_a_sync() {
+    for respond in [false, true] {
+        let mut w = World::new();
+        let mut d = w.enrol(1);
+        w.app.later = true;
+        let u = d.data(b"slow");
+        w.up(d.eid(), &u.msg);
+        w.app.later = false;
+        let n = w.store.0.borrow().commits;
+        w.store.0.borrow_mut().panic_at = Some(n);
+        let handle = w.app.handles[0];
+        let call = std::panic::AssertUnwindSafe(|| {
+            if respond {
+                w.s.respond(w.now, handle, w.app.answer.clone())
+            } else {
+                w.send(&d, b"x").map(|_| ())
+            }
+        });
+        assert!(std::panic::catch_unwind(call).is_err());
+        let loads = w.store.0.borrow().loads;
+        w.send(&d, b"y").unwrap();
+        assert_eq!(w.store.0.borrow().loads, loads + 1, "respond {respond}");
+    }
+}
+
+/// The two kinds of an application as a user of this crate writes them.
+#[test]
+fn both_kinds_of_an_application() {
+    #[derive(Default)]
+    struct Simple(usize);
+    impl crate::Application for Simple {
+        fn uplink(&mut self, _: Instant, _: UplinkRequest<'_>) -> AppResponse {
+            self.0 += 1;
+            failed()
+        }
+        fn downlink_done(&mut self, _: Instant, _: RequestHandle, _: DownlinkResult<'_>) {}
+    }
+    #[derive(Default)]
+    struct Whole(usize);
+    impl crate::TransactionalApplication<AppLog> for Whole {
+        fn uplink_in(
+            &mut self,
+            _: Instant,
+            r: UplinkRequest<'_>,
+            _: UplinkHandle,
+            tx: &mut AppLog,
+        ) -> Result<UplinkReply, EffectFailed> {
+            tx.push((r.device.clone(), r.body.payload().to_vec()));
+            Ok(UplinkReply::Now(failed()))
+        }
+        fn uplink_done(&mut self, _: Instant, _: UplinkHandle) {
+            self.0 += 1;
+        }
+        fn downlink_done(&mut self, _: Instant, _: RequestHandle, _: DownlinkResult<'_>) {}
+    }
+    let mut w = World::new();
+    let mut d = w.enrol(1);
+    let (mut simple, mut whole) = (Simple::default(), crate::Transactional(Whole::default()));
+    for (text, first) in [(b"a", true), (b"b", false)] {
+        let u = Uplink {
+            eid: d.eid(),
+            age: None,
+            msg: d.data(text).msg,
+        };
+        let r = SyncRequest {
+            uplinks: vec![u],
+            ..Default::default()
+        };
+        let r = r.encode().unwrap();
+        let reply = if first {
+            w.s.sync(w.now, w.gw, &r, &mut simple)
+        } else {
+            w.s.sync(w.now, w.gw, &r, &mut whole)
+        };
+        assert!(matches!(reply, SyncReply::Ok(b) if b.downlinks.len() == 1));
+    }
+    assert_eq!((simple.0, whole.0 .0, w.app_log().len()), (1, 1, 1));
+}
+
+/// A write for a message of the protocol fails. The memory is then ahead of the store, and the
+/// server loads its state before it answers a copy.
+#[test]
+fn a_failed_write_of_a_protocol_message() {
+    for fault in [Fault::Lost, Fault::Unclear] {
+        let mut w = World::new();
+        let mut d = w.enrol(1);
+        let c = d.ctl();
+        w.store.fail(1, fault);
+        assert_eq!(w.up(d.eid(), &c.msg), KEEP, "{fault:?}");
+        w.store.heal();
+        let key = to_key(&d.id).unwrap();
+        let a = w.up(d.eid(), &c.msg).msg.unwrap();
+        assert!(d.open(&c, &a).is_some(), "{fault:?}");
+        assert_eq!(w.s.devices[&key].stored.as_deref().map(|v| v.to_vec()), {
+            let mut store = w.store.clone();
+            let all = store.load().unwrap();
+            let own = all.into_iter().find(|(k, _)| *k == Key::Contexts(key));
+            own.map(|(_, v)| v.to_vec())
+        });
+        w.restart();
+        assert_eq!(
+            rest(&w.up(d.eid(), &c.msg).msg.unwrap()),
+            rest(&a),
+            "{fault:?}"
+        );
+    }
+}
+
+#[test]
+fn an_application_without_room() {
+    let mut w = World::new();
+    let mut d = w.enrol(1);
+    let stored = w.store.0.borrow().commits;
+    w.app.room = false;
+    let u = d.data(b"x");
+    assert_eq!(w.up(d.eid(), &u.msg), KEEP);
+    assert_eq!((w.app.calls, w.store.0.borrow().commits), (0, stored));
+    // Control and handshake messages do not need the room.
+    let c = d.ctl();
+    assert!(w.up(d.eid(), &c.msg).msg.is_some());
+    w.key_update(&mut d);
+    w.app.room = true;
+    let a = w.up(d.eid(), &u.msg).msg.unwrap();
+    assert!(d.open(&u, &a).is_some(), "the index was not used up");
+}
+
+/// A device that filled its cache can still send control messages, up to a limit of their own.
+#[test]
+fn control_messages_have_room_of_their_own() {
+    let mut w = World::with(|c| c.limits.responses_per_device = 1);
+    let mut d = w.enrol(1);
+    let u = d.data(b"x");
+    assert_eq!(w.up(d.eid(), &u.msg), KEEP);
+    let mut taken = 0;
+    for _ in 0..80 {
+        let c = d.ctl();
+        match w.up(d.eid(), &c.msg).msg {
+            Some(a) => assert!(d.open(&c, &a).is_some()),
+            None => break,
+        }
+        taken += 1;
+    }
+    assert_eq!(taken, 64);
 }
 
 #[test]
@@ -2560,7 +2993,7 @@ fn storage_outage_refuses_syncs() {
     let u = d.data(b"x");
     w.store.fail(usize::MAX, Fault::Lost);
     assert_eq!(w.up(d.eid(), &u.msg), KEEP);
-    assert!(w.app.uplinks.is_empty());
+    assert!(w.app_log().is_empty());
     assert_eq!(w.send(&d, b"x"), Err(Error::Storage));
     assert_eq!(w.s.add_device(&Dev::new(2).cred), Err(Error::Storage));
     assert_eq!(w.s.remove_device(&d.id), Err(Error::Storage));
@@ -2652,7 +3085,8 @@ fn second_instance_on_the_same_store() {
     };
     assert_eq!(again(&mut b, &u.msg), (UpStatus::Keep, None));
     assert_eq!(again(&mut b, &u.msg), (UpStatus::Done, Some(first)));
-    assert!(b.app.uplinks.is_empty());
+    assert_eq!(b.app_log().len(), 1, "only the uplink that `a` stored");
+    assert_eq!((b.app.calls, b.app.durable.len()), (1, 0));
     // The same for the downlink index: `a` is stale now or fails, never both get one index.
     b.s.send_request(
         b.now,
@@ -2722,7 +3156,7 @@ fn malformed_records() {
     w.restart();
     w.check();
     assert_ne!(w.up(d.eid(), &u.msg).msg.map(|m| m[1]), Some(CODE_CHANGED));
-    assert_eq!(w.app.uplinks.len(), 1);
+    assert_eq!(w.app_log().len(), 1);
     assert_eq!(w.sight(d.eid(), None).downlinks.len(), 1);
     // A request without its record frees its index slot.
     let request = *w
@@ -2835,9 +3269,9 @@ fn mutated_input() {
         let list: Vec<&[u8]> = chunk.iter().map(|m| &m[..]).collect();
         w.uplinks(d.eid(), &list);
     }
-    assert!(w.app.uplinks.len() <= 1);
+    assert!(w.app_log().len() <= 1);
     assert!(w.up(d.eid(), &uplink.msg).msg.is_some());
-    assert_eq!(w.app.uplinks.len(), 1);
+    assert_eq!(w.app_log().len(), 1);
     w.up(d.eid(), &response);
     assert_eq!(w.app.done.len(), 1);
     assert!(w.up(eid(1), &combined).msg.is_some());

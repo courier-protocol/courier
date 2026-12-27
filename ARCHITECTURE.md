@@ -314,10 +314,10 @@ tls_config(chain_pem, key_pem) -> rustls::ServerConfig      // TLS 1.3 only
 - A sync holds the lock of `Shared`. The consent and the blobs are copies
   outside the lock. `with` updates the copies. A blob uses its memory
   twice.
-- After a panic under the lock, `Shared` refuses all work with `Stopped`
-  and answers a sync with 503. The state in memory can be half changed.
-  The program ends and starts the server again from its store. The demo
-  server does this.
+- After a panic under the lock the state in memory can be half changed.
+  The next call loads the state from the store again (`distrust_memory`),
+  and the server continues. The application keeps its own state in
+  memory, so it must stay usable after a panic in one of its functions.
 - `serve` uses these defaults: 10 s for the TLS handshake, for the first
   request and for a request header, 30 s for the body and the processing
   of a request (answer 408), 60 s without a byte in either direction, 512
@@ -564,7 +564,7 @@ code. "Missing" in the last column names what has no test or no code.
 | 5.1 | Tokens: length, no reuse while pending | device, server | `uplinks::tokens_are_unique`, `a_copy_gets_the_stored_response_with_its_own_token` | |
 | 5.2 | Only a verified OSCORE response completes an uplink; both response paths | device, sim | `uplinks::response_in_the_same_session`, `uplinks::response_through_another_gateway_in_a_later_session`; attacks with forged acknowledgements, errors and responses | |
 | 5.3 | One response per downlink request; at most 4 open per binding | device, server | `downlinks::request_and_response`, `send_request_refusals`, `downlink_until_the_verified_response`, `abandoned_requests` | |
-| 5.4 | `req-hash`, response cache before OSCORE, atomic record, retention 96 h, 4 slots in the device | core, security, device, server | `ids::appendix_b_msg_id_and_req_hash`, `context_tests::device_duplicate_rule`, `server_duplicate_rule_and_window`, `power_loss_never_executes_a_downlink_twice`, `downlinks::a_copy_gets_the_stored_response_with_its_own_token`, `downlinks::changed_requests_are_discarded_and_do_not_block_the_genuine_one`, `downlinks::a_request_without_storage_is_not_executed`, `uplink_is_processed_once`, `stored_response_lives_96_h`, `limit_of_stored_responses`, `responses_outlive_their_context_set`, `storage_faults_never_reuse_a_nonce` | Several server instances |
+| 5.4 | `req-hash`, response cache before OSCORE, one atomic write of record and response, retention 96 h, 4 slots in the device | core, security, device, server | `ids::appendix_b_msg_id_and_req_hash`, `context_tests::device_duplicate_rule`, `server_duplicate_rule_and_window`, `power_loss_never_executes_a_downlink_twice`, `downlinks::a_copy_gets_the_stored_response_with_its_own_token`, `downlinks::changed_requests_are_discarded_and_do_not_block_the_genuine_one`, `downlinks::a_request_without_storage_is_not_executed`, `uplink_is_processed_once`, `stored_response_lives_96_h`, `limit_of_stored_responses`, `responses_outlive_their_context_set`, `storage_faults_never_reuse_a_nonce`, `a_failed_write_takes_the_request_back` | Several server instances |
 | 5.5 | Echo per resource, lifetimes, value invalid after reboot | device, server | `downlinks::echo_for_harmful_requests`, `echo_repeats_the_request`; attacks `delayed_downlink_is_not_executed`, `replayed_downlink` | The library has no default of 24 h. The application chooses the lifetime |
 | 5.5 | Execution in index order, 4.09 for a lower unprocessed index | security, device | `context_tests::device_order_rule_and_cache_slots`, `order_rule_across_a_key_update`, `downlinks::order_of_the_indexes` | |
 | 5.6 | `ctl-up`, `ctl-down`, home record formats; when a control request is sent | core, device, server | `cbor::appendix_b_ctl_up`, `cbor::ctl_down_round_trip`, `downlinks::control_resource`, `uplinks::control_request_after_a_reboot_and_after_24_h`, `sessions::control_interval_is_between_24_h_and_7_days`, `control_requests_and_home_record`, `control_resource_rejections`, `home_record_that_does_not_fit` | |
@@ -607,7 +607,7 @@ it covers.
 | The HTTPS front end had no time limit for requests and no connection limit | `ServeOptions` (Section 3.4) | net `incomplete_requests_do_not_hold_connections`, `slow_body_gets_408`, `idle_connection_ends`, `connection_limits`. These tests wait up to 300 ms of real time for the server to end a connection |
 | An uplink record of a deleted binding could go to the next server in this place | `create_binding` erases every slot without an uplink of another binding and fails if it cannot | device `change::uplink_of_a_deleted_binding_does_not_go_to_the_next_server`, `change::no_new_binding_while_old_uplink_records_cannot_be_erased` |
 | The device accepted a `C_R` of 1 to 7 bytes | Only 4 bytes (gap 50) | security `device_rejects_a_c_r_that_has_not_4_bytes` |
-| Consent and blob requests waited for the lock of the server, and the server continued after a panic | Copies outside the lock, `Stopped` after a panic | net `consent_and_blobs_do_not_wait_for_a_sync`, `a_panic_under_the_lock_stops_the_server` |
+| Consent and blob requests waited for the lock of the server, and the server continued after a panic | Copies outside the lock. After a panic the server loads its state from the store | net `consent_and_blobs_do_not_wait_for_a_sync`, `the_server_continues_after_a_panic_under_the_lock`; server `a_panic_of_the_application` |
 | The accepted firmware sequence number dropped when the binding ended | The number stays (Appendix A, rule 2) | device `fw::accepted_number_stays_when_the_binding_ends` |
 | One `int` outside the range of the decoder rejected a sync request | The optional value is dropped (gap 49) | core `malformed::sighting_values_outside_the_range_do_not_reject_the_request` |
 | A copy of a processed uplink got an unprotected 4.01 after 96 h | Processed indexes of the window stay in the search index and are discarded (gap 35) | server `stored_response_lives_96_h` (changed) |

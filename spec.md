@@ -144,6 +144,7 @@ The licence of this document is the Apache License, Version 2.0.
     - [C.9. Values and Sizes](#c9-values-and-sizes)
     - [C.10. State of This Profile](#c10-state-of-this-profile)
 - [Appendix D. Open Issues](#appendix-d-open-issues)
+- [Appendix E. Change Log](#appendix-e-change-log)
 
 ## 1. Introduction
 
@@ -1219,17 +1220,44 @@ protected request in this order:
    response.
 3. Otherwise the receiver verifies the request with OSCORE. If the
    verification fails, it discards the message. The context stays
-   unused. If the verification succeeds, the receiver records the
-   request as processed in non-volatile memory. It then processes the
-   request and protects the response. It stores the `req-hash` and the
-   response without its token. It sends the response with the token of
-   the received copy.
+   unused. If the verification succeeds, the receiver processes the
+   request and protects the response. It records the request as
+   processed and stores the `req-hash` and the response without its
+   token in one atomic write to non-volatile memory. It MUST NOT send
+   the response before this write succeeded. It sends the response with
+   the token of the received copy.
+
+The receiver MAY process the request before the write only if every
+effect of the processing is part of the same write, or if the receiver
+discards the effect when the write fails. Otherwise it MUST record the
+request as processed in non-volatile memory before it processes the
+request, and it stores the response in a second write. This applies to a
+device that executes a request with an effect outside of its memory, and
+to a server application that does not declare that all its effects are
+part of the write. If the receiver stops between the two writes, the
+response is lost, and the receiver discards later copies of the request.
+
+An application can create its response later. The receiver then records
+the request without a response, and the application starts its work only
+after this write succeeded. The response follows in a second write.
+
+If the write that records the request fails, the receiver MUST discard
+the protected response and MUST NOT send it. The request is then not
+processed. The next copy gets a new response under the same key and
+nonce, so the first response must never leave the receiver. The one
+exception is a response that the receiver reads from the stored state,
+because the write took effect. A server returns status 1 for an uplink
+whose write failed (Section 6.4). If the receiver does not know whether the
+write took effect, it MUST read the stored state before it processes a
+message of this context again, or make each later write for this context
+fail if the stored state differs from the state that it expects.
 
 The receiver MUST execute the test in step 2 and the record in step 3 as
 one atomic operation per context ([RFC8613] Section 7.4). A server with
-several instances MUST apply it across all instances. Only the instance
-that sets the record processes the request and protects the response.
-Two responses under one context would use the same key and nonce.
+several instances MUST apply it across all instances. At most one
+instance succeeds with the write for a request, and only this instance
+sends a response. Two different responses under one context that leave
+the receiver would use the same key and nonce.
 
 Retention:
 
@@ -1631,7 +1659,8 @@ blob-hint = [bstr .size 16, uint]   ; blob-id, size in bytes
 The server returns one `up-result` per uplink of the request. It returns
 status 0 for an uplink that it processed, that is a duplicate, or that
 it rejected. The gateway learns no reason. Status 1 states that the
-server did not look at the uplink. Status 2 states that the server
+server did not process the uplink, for example because it did not look
+at it or could not store the result. Status 2 states that the server
 accepted the uplink and that the response is not ready.
 
 A gateway keeps an uplink until it receives status 0 or 2 for it or the
@@ -3263,3 +3292,13 @@ same kind.
 | D-29 | 9 | Which parameters are constants that both sides share, and which are defaults? Section 9 does not list the wake limit of 6, the token lengths, the collection times of 100 ms and 2 s, the retry times and the cache shares. | A change of a shared constant, for example an index window or the limit of 98 tags, stops the communication between two implementations. | The constants of the crate `courier-core` equal Section 9. |
 | D-30 | 1.5 | How are `uint8(L)` and the string literals of the hash inputs encoded? The hint uses a separator of 0x00. The tag and `EID_hs` do not. | The test vectors of Appendix B fix the present encoding. The text alone does not. | The literals are ASCII without a terminator. `uint8(L)` is one byte. |
 | D-31 | 8.5, 8.9 | Does "RECOMMENDED" in the list of Section 8.5 apply to the 30 days or to the start of the key update? Section 8.9 permits a separate BLE address per entry. Sections 3.3 and 4.1 name one address. | Devices can differ in the interval of the key update and in the number of addresses. | The constant for the key update interval is 30 days. |
+
+## Appendix E. Change Log
+
+This appendix is informative. It lists the changes of normative text
+since the first public version of this document.
+
+| Change | Section | Text | Reason |
+|--------|---------|------|--------|
+| CR-33 | 3.3, 8.4 | A device SHOULD queue a control request when an application uplink waits for an index. | A device that deleted 56 uplinks before their responses arrived sent nothing for up to 7 days. |
+| CR-01 | 5.4, 6.4 | Step 3 records the request and stores the response in one atomic write. The response leaves the receiver only after the write succeeded. An application that does not declare its effects as part of the write gets the request after the record, as before. Status 1 also covers a failed write. The former text recorded the request first and stored the response later in all cases. | A server that stopped between the two writes lost the uplink for its application, and the device never got a response. |

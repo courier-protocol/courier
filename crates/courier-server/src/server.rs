@@ -6,11 +6,11 @@ use crate::record::{
     decode_uplink, encode_uplink, Late, Owner, Profile, Request, Retained, Session, SessionState,
 };
 use crate::session::{SessionKey, Sessions};
-use crate::store::{Db, DbFailed, Key, MemoryStore, Op, Store, Value};
+use crate::store::{Db, DbFailed, Key, MemoryStore, Op, Store, TransactFailed, Value};
 use crate::{
-    AppResponse, Application, Config, Consent, DeviceId, DeviceStatus, DownlinkResult, Error,
-    Identity, RequestHandle, SendOptions, Sighting, SourcePrefix, SyncReply, SyncRequest,
-    SyncResponse, Tap, UplinkHandle, UplinkReply, UplinkRequest,
+    AppResponse, Config, Consent, DeviceId, DeviceStatus, DownlinkResult, Error, Handler, Identity,
+    RequestHandle, SendOptions, Sighting, SourcePrefix, SyncReply, SyncRequest, SyncResponse, Tap,
+    UplinkHandle, UplinkReply, UplinkRequest,
 };
 use courier_core::cbor::{CtlDown, CtlUp, HomeRecord};
 use courier_core::coap::{self, Body, BodyBuilder, Message};
@@ -27,6 +27,7 @@ use courier_security::ticket::verify_combined;
 use courier_security::{transport, ResponseTicket, SetId};
 use rand_core::{CryptoRng, RngCore};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::convert::Infallible;
 use std::net::IpAddr;
 use zeroize::Zeroizing;
 
@@ -92,6 +93,16 @@ impl Device {
         message_limit(self.profile.max_msg)
     }
 
+    /// The write of a processed request took effect. `ended` are the uplinks of a PREV that the
+    /// request replaced.
+    fn recorded(&mut self, slot: Slot, state: Option<Value>, ended: &[Slot]) {
+        self.stored = state;
+        self.processed.insert(slot);
+        if ended.iter().any(|(set, _)| !self.has_set(*set)) {
+            self.processed.retain(|s| !ended.contains(s));
+        }
+    }
+
     fn has_set(&self, id: SetId) -> bool {
         self.contexts.key_sets().any(|(s, _)| s == id)
     }
@@ -147,6 +158,32 @@ fn uplink_key(device: DevKey, (set, index): Slot) -> Key {
     }
 }
 
+/// The record of a processed request, with its response if one exists.
+fn uplink_op(key: DevKey, contexts: &ServerContexts, slot: Slot) -> Option<Op> {
+    let record = contexts.processed(slot.0, slot.1)?;
+    Some(Op::Put {
+        key: uplink_key(key, slot),
+        value: encode_uplink(record, None),
+    })
+}
+
+/// Protects the response to a request and puts it into the cache. `None` if it does not fit into
+/// a message. The caller writes it with [`uplink_op`] before it sends it.
+fn seal(
+    dev: &mut Device,
+    ticket: &mut ResponseTicket,
+    response: &AppResponse,
+    token: &[u8],
+) -> Option<Vec<u8>> {
+    let limit = dev.message_limit();
+    let mut out = [0u8; BUF];
+    let contexts = &mut dev.contexts;
+    let n = respond_with(response, limit, token.len(), |code, body| {
+        contexts.respond(ticket, code, body, &mut out).ok()
+    })?;
+    Some(out[..n].to_vec())
+}
+
 fn retained_ops(list: &[([u8; 32], Retained)]) -> impl Iterator<Item = Op> + '_ {
     list.iter().map(|(h, r)| Op::Put {
         key: Key::Retained(*h),
@@ -191,6 +228,17 @@ fn with_echo(inner: &[u8], echo: &[u8]) -> Option<Vec<u8>> {
 
 /// True if a request has a critical option that the resource does not know ([RFC7252]
 /// Section 5.4.1).
+/// Uplinks with a panic of the application that the server remembers.
+const PANICS_MAX: usize = 64;
+
+/// The response to an uplink that the application cannot process.
+fn failed() -> AppResponse {
+    AppResponse {
+        code: coap::CODE_INTERNAL_ERROR,
+        body: Vec::new(),
+    }
+}
+
 fn unknown_critical(body: &Body<'_>) -> bool {
     body.options()
         .any(|(n, _)| n % 2 == 1 && n != coap::OPT_URI_PATH)
@@ -241,6 +289,16 @@ pub struct Server<R: RngCore + CryptoRng, S: Store = MemoryStore> {
     db: Db<S>,
     /// The storage failed. The server refuses sync requests and tries again at this time.
     retry_at: Option<Instant>,
+    /// A call works on the state. Still true at the next call: the last one ended with a panic.
+    busy: bool,
+    /// The uplink that the transactional application processes now.
+    working: Option<UplinkHandle>,
+    /// Uplinks during which the application ended with a panic, one item per panic.
+    panics: Vec<UplinkHandle>,
+    /// Uplinks of a transactional application whose write had an unknown result.
+    uncertain: Vec<UplinkHandle>,
+    /// Those of them that the store has.
+    committed: Vec<UplinkHandle>,
     devices: BTreeMap<DevKey, Device>,
     sessions: Sessions,
     retained: HashMap<[u8; 32], Retained>,
@@ -279,6 +337,11 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             rng,
             db: Db::new(store),
             retry_at: None,
+            busy: false,
+            working: None,
+            panics: Vec::new(),
+            uncertain: Vec::new(),
+            committed: Vec::new(),
             devices: BTreeMap::new(),
             sessions: Sessions::default(),
             retained: HashMap::new(),
@@ -502,13 +565,33 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             // The EID index needs the time. The next sync builds it.
             self.schedule_eids(id, Some(Instant::ZERO));
         }
+        for h in std::mem::take(&mut self.uncertain) {
+            let dev = self.devices.get(&h.device);
+            if dev.is_some_and(|d| d.contexts.processed(SetId(h.set), h.index).is_some()) {
+                self.committed.push(h);
+            }
+        }
         self.db.queue(fix);
         Ok(())
+    }
+
+    fn after_panic(&mut self) {
+        if std::mem::take(&mut self.busy) {
+            log::error!("the last call ended with a panic; the server loads its state again");
+            self.db.stale = true;
+            if let Some(h) = self.working.take() {
+                if self.panics.len() >= PANICS_MAX {
+                    self.panics.remove(0);
+                }
+                self.panics.push(h);
+            }
+        }
     }
 
     /// Loads the state again after a conflict and writes the backlog. `false`: the storage is not
     /// usable, and the server must not process anything.
     fn ready(&mut self, now: Option<Instant>) -> bool {
+        self.after_panic();
         let ok = (!self.db.stale || self.load().is_ok()) && self.db.flush().is_ok();
         if ok {
             self.retry_at = None;
@@ -850,21 +933,24 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
     }
 
     /// Handles the body of one sync request from `source` (Sections 6.2 to 6.6).
-    pub fn sync<A: Application>(
+    pub fn sync<A: Handler<S::Tx>>(
         &mut self,
         now: Instant,
         source: IpAddr,
         body: &[u8],
         app: &mut A,
     ) -> SyncReply {
+        // Before the checks that can end the call early.
+        self.after_panic();
         let reply = self.handle_sync(now, source, body, app);
+        self.busy = false;
         if let Some(tap) = &mut self.tap {
             tap.sync(now, source, body, &reply);
         }
         reply
     }
 
-    fn handle_sync<A: Application>(
+    fn handle_sync<A: Handler<S::Tx>>(
         &mut self,
         now: Instant,
         source: IpAddr,
@@ -892,6 +978,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
                 retry_after_s: STORE_RETRY_S,
             };
         }
+        self.busy = true;
         while let Some((_, key)) = self
             .eid_timers
             .first()
@@ -928,7 +1015,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn uplink_status<A: Application>(
+    fn uplink_status<A: Handler<S::Tx>>(
         &mut self,
         now: Instant,
         prefix: SourcePrefix,
@@ -983,7 +1070,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         }
     }
 
-    fn uplink<A: Application>(
+    fn uplink<A: Handler<S::Tx>>(
         &mut self,
         now: Instant,
         prefix: SourcePrefix,
@@ -1444,7 +1531,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
     // --- Uplink requests -------------------------------------------------------------------
 
     /// A request under a derived context (Section 5.4).
-    fn protected<A: Application>(
+    fn protected<A: Handler<S::Tx>>(
         &mut self,
         now: Instant,
         u: &Uplink,
@@ -1483,7 +1570,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
     }
 
     /// `None` if the request does not belong to this device.
-    fn receive<A: Application>(
+    fn receive<A: Handler<S::Tx>>(
         &mut self,
         now: Instant,
         key: DevKey,
@@ -1505,42 +1592,33 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             .filter(|(s, _)| next.is_some() && Some(*s) == prev)
             .copied()
             .collect();
-        let full = dev.processed.len() >= self.config.limits.responses_per_device.max(1);
+        let limit = self.config.limits.responses_per_device.max(1);
+        let stored = dev.processed.len();
         let (mut work, mut plain, mut out) = ([0u8; BUF], [0u8; BUF], [0u8; BUF]);
-        let (db, stored) = (&mut self.db, &mut dev.stored);
-        let mut recorded = None;
-        let received =
-            dev.contexts
-                .receive_request(now, msg, &mut work, &mut plain, &mut out, |commit| {
-                    // Only a verified new request reaches this point.
-                    if full {
-                        return Err(DbFailed);
-                    }
-                    let mut ops = contexts_ops(key, stored, commit.state);
-                    if let Some(p) = commit.uplink {
-                        ops.push(Op::Put {
-                            key: uplink_key(key, (p.set, p.index)),
-                            value: encode_uplink(p, None),
-                        });
-                        if Some(p.set) == next {
-                            ops.extend(retained_ops(&ending));
-                            ops.extend(ending_slots.iter().map(|s| Op::Delete {
-                                key: uplink_key(key, *s),
-                            }));
-                        }
-                    }
-                    db.commit(ops)?;
-                    *stored = Some(Zeroizing::new(commit.state.to_vec()));
-                    recorded = commit.uplink.map(|p| (p.set, p.index));
-                    Ok(())
-                });
-        // The commit took effect, also if the content of the request is malformed.
-        if let Some(slot) = recorded {
-            dev.processed.insert(slot);
-            if Some(slot.0) == next {
-                dev.processed.retain(|s| !ending_slots.contains(s));
-            }
-        }
+        // The steps of the contexts. They are written later, together with the response.
+        let mut ops = Vec::new();
+        let mut new_state = None;
+        let mut undo = None;
+        let before = &dev.stored;
+        let received = dev.contexts.receive_request_undoable(
+            now,
+            msg,
+            &mut work,
+            &mut plain,
+            &mut out,
+            |commit| {
+                ops = contexts_ops(key, before, commit.state);
+                if commit.uplink.is_some_and(|p| Some(p.set) == next) {
+                    ops.extend(retained_ops(&ending));
+                    ops.extend(ending_slots.iter().map(|s| Op::Delete {
+                        key: uplink_key(key, *s),
+                    }));
+                }
+                new_state = Some(Zeroizing::new(commit.state.to_vec()));
+                Ok::<_, Infallible>(())
+            },
+            &mut undo,
+        );
         let (mut ticket, request) = match received {
             Ok(Received::Process {
                 ticket, request, ..
@@ -1553,114 +1631,181 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
                 return Some(if waits { Outcome::Later } else { Outcome::Done });
             }
             Ok(Received::Discard(_)) => return None,
-            Err(ServerError::Storage(_)) => return Some(Outcome::Keep),
             Err(e) => {
                 log::debug!("uplink request refused: {e:?}");
-                self.keep_retained(if recorded.is_some_and(|s| Some(s.0) == next) {
-                    ending
-                } else {
-                    Vec::new()
-                });
+                // A verified request with a malformed content is processed, without a response. The
+                // decryption builds the content again from its options, so today it cannot fail.
+                let Some(undo) = undo else {
+                    return Some(Outcome::Done);
+                };
+                let slot = undo.slot();
+                ops.extend(uplink_op(key, &dev.contexts, slot));
+                if self.db.commit(ops).is_err() {
+                    dev.contexts.undo(undo);
+                    return Some(Outcome::Keep);
+                }
+                dev.recorded(slot, new_state, &ending_slots);
+                if Some(slot.0) == next {
+                    self.keep_retained(ending);
+                }
                 self.reindex(now, key);
                 return Some(Outcome::Done);
             }
         };
-        let slot = ticket.origin()?;
-        if Some(slot.0) == next {
-            self.keep_retained(ending);
+        let (slot, undo) = (ticket.origin()?, undo?);
+        let activated = Some(slot.0) == next;
+
+        let own =
+            request.body.path_is(&c::CTL_URI_PATH) || request.body.path_is(&c::EDHOC_URI_PATH);
+        if own || !coap::is_request(request.code) {
+            // Room of its own: a device whose cache is full can still recover and take a home
+            // record.
+            if stored >= limit + c::UPLINK_INDEX_WINDOW as usize {
+                dev.contexts.undo(undo);
+                return Some(Outcome::Keep);
+            }
+            let mut release = false;
+            let response = if request.body.path_is(&c::CTL_URI_PATH) {
+                let (response, ctl) = control(&dev.profile, request.code, &request.body);
+                release = ctl.as_ref().is_some_and(|c| c.release);
+                self.apply_control(now, key, ctl.as_ref());
+                response
+            } else if request.body.path_is(&c::EDHOC_URI_PATH) {
+                self.key_update(now, key, request.code, &request.body, &mut ops)
+            } else {
+                AppResponse {
+                    code: coap::CODE_BAD_REQUEST,
+                    body: Vec::new(),
+                }
+            };
+            self.uplink_eid(now, key, &u.eid);
+            let dev = self.devices.get_mut(&key)?;
+            let sealed = seal(dev, &mut ticket, &response, msg.token);
+            ops.extend(uplink_op(key, &dev.contexts, slot));
+            dev.recorded(slot, new_state, &ending_slots);
+            if activated {
+                self.keep_retained(ending);
+            }
+            let lost = self.lost.len();
+            let cur = self.devices.get(&key)?.contexts.set(Role::Cur);
+            if release && cur.is_some_and(|(id, _)| id == slot.0) {
+                ops.extend(self.release_device(key));
+            }
+            if self.db.commit(ops).is_err() {
+                // The memory is ahead of the storage, in more than the contexts. The server
+                // sends nothing and loads its state again before the next sync.
+                self.db.stale = true;
+                self.lost.truncate(lost);
+                return Some(Outcome::Keep);
+            }
+            self.reindex(now, key);
+            return Some(sealed.map_or(Outcome::Done, Outcome::Answer));
         }
 
-        let mut ops = Vec::new();
-        let mut release = false;
-        let reply = if request.body.path_is(&c::CTL_URI_PATH) {
-            let dev = self.devices.get(&key)?;
-            let (response, ctl) = control(&dev.profile, request.code, &request.body);
-            release = ctl.as_ref().is_some_and(|c| c.release);
-            self.apply_control(now, key, ctl.as_ref());
-            UplinkReply::Now(response)
-        } else if request.body.path_is(&c::EDHOC_URI_PATH) {
-            UplinkReply::Now(self.key_update(now, key, request.code, &request.body, &mut ops))
-        } else if !coap::is_request(request.code) {
-            UplinkReply::Now(AppResponse {
-                code: coap::CODE_BAD_REQUEST,
-                body: Vec::new(),
-            })
-        } else {
-            let device = DeviceId(key.to_vec());
-            let handle = UplinkHandle {
-                device: key,
-                set: slot.0 .0,
-                index: slot.1,
-            };
-            app.uplink_or_later(
-                now,
-                UplinkRequest {
-                    device: &device,
-                    code: request.code,
-                    body: request.body,
-                },
-                handle,
-            )
+        let device = DeviceId(key.to_vec());
+        if stored >= limit || !app.admits(now, &device) {
+            dev.contexts.undo(undo);
+            return Some(Outcome::Keep);
+        }
+        let handle = UplinkHandle {
+            device: key,
+            set: slot.0 .0,
+            index: slot.1,
         };
-        self.uplink_eid(now, key, &u.eid);
-
-        let outcome = match reply {
-            UplinkReply::Later => {
-                self.devices
-                    .get_mut(&key)?
-                    .tickets
-                    .insert(slot, (msg_id(&u.msg), ticket));
+        let request = UplinkRequest {
+            device: &device,
+            code: request.code,
+            body: request.body,
+        };
+        if !app.transactional() {
+            // The record first, so that the application gets the request at most once. The
+            // response follows in a second write.
+            ops.extend(uplink_op(key, &dev.contexts, slot));
+            if self.db.commit(ops).is_err() {
+                dev.contexts.undo(undo);
+                return Some(Outcome::Keep);
+            }
+            dev.recorded(slot, new_state, &ending_slots);
+            if activated {
+                self.keep_retained(ending);
+            }
+            let reply = app.uplink(now, request, handle, None);
+            let reply = reply.unwrap_or(UplinkReply::Now(failed()));
+            let dev = self.devices.get_mut(&key)?;
+            let outcome = match reply {
+                UplinkReply::Later => {
+                    dev.tickets.insert(slot, (msg_id(&u.msg), ticket));
+                    Outcome::Later
+                }
+                UplinkReply::Now(r) => {
+                    let sealed = seal(dev, &mut ticket, &r, msg.token);
+                    let op = uplink_op(key, &dev.contexts, slot);
+                    self.db.queue(op.into_iter().collect());
+                    sealed.map_or(Outcome::Done, Outcome::Answer)
+                }
+            };
+            self.uplink_eid(now, key, &u.eid);
+            self.reindex(now, key);
+            return Some(outcome);
+        }
+        // One transaction: the writes of the application, the record of the request and the
+        // response. The response leaves the server only after `Ok`. The steps contain an `Expect`
+        // on the contexts record, so at most one transaction per index succeeds, and no index
+        // protects two responses that somebody can see (Section 5.4).
+        //
+        // A second panic for one uplink ends it, so that it does not cause a load of the store
+        // with every copy.
+        let ended = self.panics.iter().filter(|h| **h == handle).count() >= 2;
+        self.working = Some(handle);
+        let done = self.db.transact(|tx| {
+            let reply = if ended {
+                UplinkReply::Now(failed())
+            } else {
+                app.uplink(now, request, handle, Some(tx)).ok()?
+            };
+            let sealed = match reply {
+                UplinkReply::Later => None,
+                UplinkReply::Now(r) => Some(seal(dev, &mut ticket, &r, msg.token)),
+            };
+            ops.extend(uplink_op(key, &dev.contexts, slot));
+            Some((ops, sealed))
+        });
+        self.working = None;
+        let sealed = match done {
+            Ok(sealed) => sealed,
+            Err(e) => {
+                dev.contexts.undo(undo);
+                if e == TransactFailed::Unknown && !self.uncertain.contains(&handle) {
+                    self.uncertain.push(handle);
+                }
+                if e == TransactFailed::Unknown {
+                    self.retry_at = Some(now + Duration::from_secs(1));
+                }
+                return Some(Outcome::Keep);
+            }
+        };
+        self.uncertain.retain(|h| *h != handle);
+        dev.recorded(slot, new_state, &ending_slots);
+        let outcome = match sealed {
+            None => {
+                dev.tickets.insert(slot, (msg_id(&u.msg), ticket));
                 Outcome::Later
             }
-            UplinkReply::Now(response) => {
-                match self.seal_response(key, &mut ticket, &response, msg.token, None, &mut ops) {
-                    Some(m) => Outcome::Answer(m),
-                    None => Outcome::Done,
-                }
-            }
+            Some(Some(m)) => Outcome::Answer(m),
+            Some(None) => Outcome::Done,
         };
-        if release
-            && self
-                .devices
-                .get(&key)?
-                .contexts
-                .set(Role::Cur)
-                .is_some_and(|(id, _)| id == slot.0)
-        {
-            ops.extend(self.release_device(key));
+        if activated {
+            self.keep_retained(ending);
         }
-        self.db.queue(ops);
+        if ended {
+            log::error!("the application panicked twice for one uplink; the response is 5.00");
+            self.panics.retain(|h| *h != handle);
+        } else {
+            app.uplink_done(now, handle);
+        }
+        self.uplink_eid(now, key, &u.eid);
         self.reindex(now, key);
         Some(outcome)
-    }
-
-    /// Protects the response, puts it into the cache and adds its record to `ops`.
-    fn seal_response(
-        &mut self,
-        key: DevKey,
-        ticket: &mut ResponseTicket,
-        response: &AppResponse,
-        token: &[u8],
-        late: Option<Late>,
-        ops: &mut Vec<Op>,
-    ) -> Option<Vec<u8>> {
-        let slot = ticket.origin()?;
-        let dev = self.devices.get_mut(&key)?;
-        let limit = dev.message_limit();
-        let mut out = [0u8; BUF];
-        let contexts = &mut dev.contexts;
-        let n = respond_with(response, limit, token.len(), |code, body| {
-            contexts.respond(ticket, code, body, &mut out).ok()
-        })?;
-        let record = dev.contexts.processed(slot.0, slot.1)?;
-        ops.push(Op::Put {
-            key: uplink_key(key, slot),
-            value: encode_uplink(record, late.as_ref()),
-        });
-        if let Some(l) = late {
-            dev.late.insert(slot, l);
-        }
-        Some(out[..n].to_vec())
     }
 
     /// Gives the response to an uplink for which the application returned [`UplinkReply::Later`].
@@ -1672,10 +1817,17 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         uplink: UplinkHandle,
         response: AppResponse,
     ) -> Result<(), Error> {
-        let slot = (SetId(uplink.set), uplink.index);
         if !self.ready(Some(now)) {
             return Err(Error::Storage);
         }
+        self.busy = true;
+        let result = self.respond_ready(uplink, &response);
+        self.busy = false;
+        result
+    }
+
+    fn respond_ready(&mut self, uplink: UplinkHandle, response: &AppResponse) -> Result<(), Error> {
+        let slot = (SetId(uplink.set), uplink.index);
         let dev = self
             .devices
             .get_mut(&uplink.device)
@@ -1684,16 +1836,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         // The sealed message carries the token of the first copy.
         let mut ops = Vec::new();
         let token_max = [0u8; 8];
-        let msg = self
-            .seal_response(
-                uplink.device,
-                &mut ticket,
-                &response,
-                &token_max,
-                None,
-                &mut ops,
-            )
-            .ok_or(Error::UnknownRequest)?;
+        let msg = seal(dev, &mut ticket, response, &token_max).ok_or(Error::UnknownRequest)?;
         let token = coap::split(&msg).map_err(|_| Error::Format)?.1.to_vec();
         let late = Late { msg_id, token };
         let dev = self
@@ -1882,8 +2025,10 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             echoes: 0,
             copies: Vec::new(),
         };
-        self.protect_request(key, q, kind)?;
-        Ok(RequestHandle(handle))
+        self.busy = true;
+        let result = self.protect_request(key, q, kind);
+        self.busy = false;
+        result.map(|()| RequestHandle(handle))
     }
 
     fn protect_request(
@@ -1978,7 +2123,12 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
     }
 
     /// A response to a downlink request. The server finds the request by the token.
-    fn downlink_response<A: Application>(&mut self, now: Instant, msg: &Message<'_>, app: &mut A) {
+    fn downlink_response<A: Handler<S::Tx>>(
+        &mut self,
+        now: Instant,
+        msg: &Message<'_>,
+        app: &mut A,
+    ) {
         let token: Option<[u8; 8]> = msg.token.try_into().ok();
         let Some((key, slot)) = token.and_then(|t| self.tokens.get(&t)).copied() else {
             return;
@@ -2047,7 +2197,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
 
     /// Handles all reported EIDs: evidence, reports to the application, and the pending
     /// downlinks of the devices that they resolve to (Section 6.6).
-    fn sightings<A: Application>(
+    fn sightings<A: Handler<S::Tx>>(
         &mut self,
         now: Instant,
         prefix: SourcePrefix,
@@ -2213,10 +2363,32 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
     // --- Time ------------------------------------------------------------------------------
 
     /// Runs the timers: retention of responses, sessions and PREV (Sections 5.4, 8.3, 8.5).
-    pub fn tick<A: Application>(&mut self, now: Instant, app: &mut A) {
+    pub fn tick<A: Handler<S::Tx>>(&mut self, now: Instant, app: &mut A) {
+        // Only the store knows if these writes took effect.
+        self.db.stale |= !self.uncertain.is_empty();
         if !self.ready(Some(now)) {
             return;
         }
+        self.busy = true;
+        self.run_timers(now, app);
+        self.busy = false;
+    }
+
+    /// The state in memory can be half changed, for example after a panic in a function of this
+    /// type. The next call loads it from the store again.
+    pub fn distrust_memory(&mut self) {
+        self.db.stale = true;
+    }
+
+    /// Reports the uplinks whose write took effect although the store reported an error.
+    fn report_committed<A: Handler<S::Tx>>(&mut self, now: Instant, app: &mut A) {
+        for h in std::mem::take(&mut self.committed) {
+            app.uplink_done(now, h);
+        }
+    }
+
+    fn run_timers<A: Handler<S::Tx>>(&mut self, now: Instant, app: &mut A) {
+        self.report_committed(now, app);
         let mut ops = Vec::new();
         for k in self.sessions.expired(now) {
             let device = self.sessions.remove(&k).and_then(|s| s.device());
@@ -2282,7 +2454,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         self.reindex(now, key);
     }
 
-    fn report_lost<A: Application>(&mut self, now: Instant, app: &mut A) {
+    fn report_lost<A: Handler<S::Tx>>(&mut self, now: Instant, app: &mut A) {
         for h in std::mem::take(&mut self.lost) {
             app.downlink_done(now, h, DownlinkResult::ContextDeleted);
         }

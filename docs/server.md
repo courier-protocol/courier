@@ -76,6 +76,14 @@ cannot know this. For important values, let the device send the value again afte
 its message expired. Give each value a number, so that you recognize the second
 copy.
 
+If your program keeps its values in the same database as the library, it can avoid
+this case. Implement `TransactionalApplication` in place of `Application`, and give
+it to the server as `Transactional(app)`. Its function `uplink_in` gets the open
+transaction. Your value, the record of the message and the answer are then stored
+together or not at all. If the storage fails, the library calls `uplink_in` again
+for the next copy. So write all effects through the transaction. For work outside of
+it, use `uplink_done`, which the library calls after the transaction is stored.
+
 ## Requests and devices
 
 Your application calls the library for the other direction:

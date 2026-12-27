@@ -9,8 +9,9 @@ use courier_core::Eid;
 use courier_gateway::{NetError, NetRequest, NetResponse, NetResult, RequestId};
 use courier_gateway::{ServerName, Transport};
 use courier_net::client::{ClientConfig, HttpsTransport};
-use courier_net::server::{serve, serve_with, tls_config, ServeOptions, Service, Shared, Stopped};
+use courier_net::server::{serve, serve_with, tls_config, ServeOptions, Service, Shared};
 use courier_security::cred::{StaticKey, CRED_MAX};
+use courier_server::store::{Body, Key, Op, Store, StoreError, Value};
 use courier_server::{Application, Config, Identity, MemoryStore, Server, SyncReply};
 use rand_core::OsRng;
 use std::net::{IpAddr, SocketAddr, TcpListener};
@@ -588,12 +589,10 @@ fn consent_and_blobs_do_not_wait_for_a_sync() {
     let holder = {
         let shared = shared.clone();
         std::thread::spawn(move || {
-            shared
-                .with(|_, _, _| {
-                    locked_tx.send(()).unwrap();
-                    done_rx.recv().unwrap();
-                })
-                .unwrap();
+            shared.with(|_, _, _| {
+                locked_tx.send(()).unwrap();
+                done_rx.recv().unwrap();
+            });
         })
     };
     locked_rx.recv().unwrap();
@@ -609,31 +608,40 @@ fn consent_and_blobs_do_not_wait_for_a_sync() {
     done_tx.send(()).unwrap();
     holder.join().unwrap();
     // The copies follow the server.
-    let second = shared
-        .with(|s, _, _| s.add_blob(vec![7; 5000]).unwrap().id)
-        .unwrap();
+    let second = shared.with(|s, _, _| s.add_blob(vec![7; 5000]).unwrap().id);
     assert!(shared.blob_map(&second).is_some());
-    assert!(shared.with(|s, _, _| s.remove_blob(&id)).unwrap());
+    assert!(shared.with(|s, _, _| s.remove_blob(&id)));
     assert!(shared.blob_map(&id).is_none());
     assert!(shared.blob_data(&id, 0, 10).is_none());
 }
 
-/// Review finding: after a panic under the lock the server continued with its state. It now
-/// refuses all work.
+/// A panic under the lock does not stop the server. It loads its state from the store.
 #[test]
-fn a_panic_under_the_lock_stops_the_server() {
-    let (shared, _, _) = courier_server();
-    let shared = Arc::new(shared);
-    assert!(!shared.is_stopped());
+fn the_server_continues_after_a_panic_under_the_lock() {
+    let mut cred_r = vec![0; CRED_MAX];
+    let static_key = StaticKey::generate(&mut OsRng);
+    let n = static_key.ccs(NAME, &[1], &mut cred_r).unwrap();
+    cred_r.truncate(n);
+    let loads = Arc::new(AtomicUsize::new(0));
+    let store = CountingStore(MemoryStore::new(), loads.clone());
+    let identity = Identity { static_key, cred_r };
+    let server = Server::open(Config::new(name()), identity, OsRng, store).unwrap();
+    let shared = Arc::new(Shared::new(server, NoApp));
+    assert_eq!(loads.load(SeqCst), 1);
+    let mut cred = vec![0; CRED_MAX];
+    let key = StaticKey::generate(&mut OsRng);
+    let n = key.ccs("device", &[7; 8], &mut cred).unwrap();
+    cred.truncate(n);
+    let device = shared.with(|s, _, _| s.add_device(&cred)).unwrap();
     let s2 = shared.clone();
     let r = std::thread::spawn(move || {
-        let _ = s2.with(|_, _, _| panic!("test panic under the lock"));
+        s2.with(|_, _, _| panic!("test panic under the lock"));
     })
     .join();
     assert!(r.is_err());
-    assert!(shared.is_stopped());
-    assert_eq!(shared.with(|_, _, _| ()), Err(Stopped));
-    assert_eq!(shared.tick(), Err(Stopped));
+    shared.tick();
+    assert_eq!(loads.load(SeqCst), 2, "the memory is not used any more");
+    shared.with(|s, _, _| s.device_status(&device)).unwrap();
     let source: IpAddr = "192.0.2.1".parse().unwrap();
     let body = SyncRequest {
         sightings: Vec::new(),
@@ -643,8 +651,21 @@ fn a_panic_under_the_lock_stops_the_server() {
     }
     .encode()
     .unwrap();
-    assert!(matches!(
-        shared.sync(source, &body),
-        SyncReply::Overloaded { .. }
-    ));
+    assert!(matches!(shared.sync(source, &body), SyncReply::Ok(_)));
+}
+
+struct CountingStore(MemoryStore, Arc<AtomicUsize>);
+
+impl Store for CountingStore {
+    type Tx = ();
+    fn load(&mut self) -> Result<Vec<(Key, Value)>, StoreError> {
+        self.1.fetch_add(1, SeqCst);
+        self.0.load()
+    }
+    fn commit(&mut self, ops: &[Op]) -> Result<(), StoreError> {
+        self.0.commit(ops)
+    }
+    fn transact<T>(&mut self, body: &mut Body<'_, (), T>) -> Result<T, StoreError> {
+        self.0.transact(body)
+    }
 }

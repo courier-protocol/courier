@@ -133,6 +133,23 @@ pub struct ProtectedDownlink {
     pub len: usize,
 }
 
+/// The state before one processed request, for [`ServerContexts::undo`]. Contains keys, which
+/// are erased on drop.
+#[derive(Debug)]
+pub struct Undo {
+    state: State,
+    slot: (SetId, u32),
+    /// Processed uplinks of a PREV that the request ended.
+    ended: Vec<ProcessedUplink>,
+}
+
+impl Undo {
+    /// Set and index of the request.
+    pub fn slot(&self) -> (SetId, u32) {
+        self.slot
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ServerSet {
     id: SetId,
@@ -292,6 +309,16 @@ impl ServerContexts {
         uplink: Option<ProcessedUplink>,
         persist: impl FnOnce(&Commit<'_>) -> Result<(), E>,
     ) -> Result<(), ServerError<E>> {
+        self.replace(new, uplink, persist).map(|_| ())
+    }
+
+    /// Returns the replaced state and the processed uplinks of sets that ended.
+    fn replace<E>(
+        &mut self,
+        new: State,
+        uplink: Option<ProcessedUplink>,
+        persist: impl FnOnce(&Commit<'_>) -> Result<(), E>,
+    ) -> Result<(State, Vec<ProcessedUplink>), ServerError<E>> {
         let (state, previous) = (new.to_bytes(), self.state.to_bytes());
         persist(&Commit {
             state: &state.0,
@@ -299,13 +326,33 @@ impl ServerContexts {
             uplink: uplink.as_ref(),
         })
         .map_err(ServerError::Storage)?;
-        self.state = new;
+        let old = core::mem::replace(&mut self.state, new);
         if let Some(u) = uplink {
             self.processed.insert((u.set, u.index), u);
         }
-        let state = &self.state;
-        self.processed.retain(|(set, _), _| state.has(*set));
-        Ok(())
+        let mut ended = Vec::new();
+        for id in old.sets.iter().flatten().map(|s| s.id) {
+            if !self.state.has(id) {
+                let slots = (id, 0)..=(id, u32::MAX);
+                let list: Vec<_> = self.processed.range(slots).map(|(k, _)| *k).collect();
+                ended.extend(list.iter().filter_map(|k| self.processed.remove(k)));
+            }
+        }
+        Ok((old, ended))
+    }
+
+    /// Takes a processed request back: the memory is then as before
+    /// [`Self::receive_request_undoable`]. For a server whose durable write failed after it
+    /// protected the response.
+    ///
+    /// The caller MUST NOT have sent the response, and MUST NOT send it later: the next copy of
+    /// the request gets a new response under the same key and nonce (Section 5.4). No other
+    /// function of this value may run between the request and this call.
+    pub fn undo(&mut self, u: Undo) {
+        self.processed.remove(&u.slot);
+        self.processed
+            .extend(u.ended.into_iter().map(|p| ((p.set, p.index), p)));
+        self.state = u.state;
     }
 
     /// The set with a role.
@@ -401,6 +448,23 @@ impl ServerContexts {
         out: &mut [u8],
         persist: impl FnOnce(&Commit<'_>) -> Result<(), E>,
     ) -> Result<Received<'p>, ServerError<E>> {
+        self.receive_request_undoable(now, msg, work, plain, out, persist, &mut None)
+    }
+
+    /// As [`Self::receive_request`], for a server that writes the record of the request together
+    /// with the response. `undo` gets a value if the function recorded the request, also if it
+    /// then returns an error because the content is malformed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn receive_request_undoable<'p, E>(
+        &mut self,
+        now: Instant,
+        msg: &Message<'_>,
+        work: &mut [u8],
+        plain: &'p mut [u8],
+        out: &mut [u8],
+        persist: impl FnOnce(&Commit<'_>) -> Result<(), E>,
+        undo: &mut Option<Undo>,
+    ) -> Result<Received<'p>, ServerError<E>> {
         let (Some(option), Some(req_hash)) = (msg.oscore_option(), msg.req_hash()) else {
             return Ok(Received::Discard(Discard::Format));
         };
@@ -470,7 +534,12 @@ impl ServerContexts {
             processed_at: now,
             response: None,
         };
-        self.commit(new, Some(uplink), persist)?;
+        let (state, ended) = self.replace(new, Some(uplink), persist)?;
+        *undo = Some(Undo {
+            state,
+            slot: (id, index),
+            ended,
+        });
         Ok(Received::Process {
             ticket,
             request: finish_plain(copied, plain)?,

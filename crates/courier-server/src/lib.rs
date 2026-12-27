@@ -183,7 +183,25 @@ pub enum DownlinkResult<'a> {
     ContextDeleted,
 }
 
+/// The application could not write its effect. See [`TransactionalApplication::uplink_in`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectFailed;
+
 /// The application on the server.
+///
+/// The server records an uplink before it calls the application, so the application gets it at
+/// most once. The uplink is lost for the application if
+///
+/// - the server stops between the record and the call,
+/// - the application panics, or
+/// - the storage reports an error for the record although the write took effect.
+///
+/// An application that must not lose an uplink implements [`TransactionalApplication`].
+///
+/// The server calls these functions while it holds its state, and a transactional application also
+/// while a transaction of the storage is open. All other requests wait. So the functions must
+/// not do slow work, and the storage needs a time limit for a transaction. After a panic in one of
+/// them the server loads its state from the store again.
 pub trait Application {
     /// Processes a verified uplink request once (Section 5.2).
     fn uplink(&mut self, now: Instant, request: UplinkRequest<'_>) -> AppResponse;
@@ -198,6 +216,12 @@ pub trait Application {
     ) -> UplinkReply {
         UplinkReply::Now(self.uplink(now, request))
     }
+    /// False if the application has no room for another uplink of this device. The server then
+    /// records nothing, and the gateway keeps the uplink (status 1 in Section 6.4). The server
+    /// asks after it verified the uplink. Handshake and control messages do not depend on it.
+    fn admits(&mut self, _now: Instant, _device: &DeviceId) -> bool {
+        true
+    }
     /// Reports the end of a downlink request. A request that the application abandoned can still
     /// report its response. After a crash of the server a result can be reported twice.
     ///
@@ -207,6 +231,125 @@ pub trait Application {
     /// Reports a resolved sighting. `age`, RSSI and location are untrusted statements of the
     /// gateway (Section 6.3).
     fn sighting(&mut self, _now: Instant, _device: &DeviceId, _sighting: &Sighting) {}
+}
+
+/// An application that writes the effect of an uplink in the transaction in which the server
+/// records the uplink and stores the response (Section 5.4). Give it to the server as
+/// [`Transactional`]. `Tx` is [`store::Store::Tx`] of the storage.
+///
+/// ALL effects of [`Self::uplink_in`] MUST go through `tx`. If the transaction fails, the server
+/// calls the function again for a later copy of the uplink, so another effect can happen more than
+/// once. The compiler cannot check this. A store whose `Tx` is `()`, for example [`MemoryStore`],
+/// gives no way to write an effect, and an application that has effects must not use it here.
+///
+/// The notes of [`Application`] about slow work and panics apply.
+pub trait TransactionalApplication<Tx: ?Sized> {
+    /// Processes a verified uplink request inside the open transaction. The writes through `tx`
+    /// become durable together with the record of the uplink, or not at all. An effect outside of
+    /// the storage belongs into [`Self::uplink_done`]. This includes the start of the work for
+    /// [`UplinkReply::Later`].
+    ///
+    /// `Err` takes everything back. The gateway keeps the uplink and offers it again, until its
+    /// lifetime ends. An application that cannot process an uplink at all answers with an error
+    /// code instead. If the function panics twice for one uplink, the server answers this uplink
+    /// with 5.00 and does not call the function for it again.
+    fn uplink_in(
+        &mut self,
+        now: Instant,
+        request: UplinkRequest<'_>,
+        handle: UplinkHandle,
+        tx: &mut Tx,
+    ) -> Result<UplinkReply, EffectFailed>;
+    /// The transaction of an [`Self::uplink_in`] is durable. If the storage reported an error and
+    /// the write took effect, the call follows with the next [`Server::tick`] or
+    /// [`Server::sync`].
+    ///
+    /// The call is missing if the server stops before it. An application that must not lose the
+    /// effect writes its intent through `tx` and looks for it after a start.
+    fn uplink_done(&mut self, _now: Instant, _handle: UplinkHandle) {}
+    /// See [`Application::admits`].
+    fn admits(&mut self, _now: Instant, _device: &DeviceId) -> bool {
+        true
+    }
+    /// See [`Application::downlink_done`].
+    fn downlink_done(&mut self, now: Instant, handle: RequestHandle, result: DownlinkResult<'_>);
+    /// See [`Application::sighting`].
+    fn sighting(&mut self, _now: Instant, _device: &DeviceId, _sighting: &Sighting) {}
+}
+
+/// Tells the server that the application is a [`TransactionalApplication`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Transactional<A>(pub A);
+
+/// What the server calls. Every [`Application`] and every [`Transactional`] has it. Implement one
+/// of the two, not this trait.
+pub trait Handler<Tx: ?Sized> {
+    fn transactional(&self) -> bool;
+    /// `tx` is `Some` if [`Self::transactional`] is true.
+    fn uplink(
+        &mut self,
+        now: Instant,
+        request: UplinkRequest<'_>,
+        handle: UplinkHandle,
+        tx: Option<&mut Tx>,
+    ) -> Result<UplinkReply, EffectFailed>;
+    fn uplink_done(&mut self, now: Instant, handle: UplinkHandle);
+    fn admits(&mut self, now: Instant, device: &DeviceId) -> bool;
+    fn downlink_done(&mut self, now: Instant, handle: RequestHandle, result: DownlinkResult<'_>);
+    fn sighting(&mut self, now: Instant, device: &DeviceId, sighting: &Sighting);
+}
+
+impl<Tx: ?Sized, A: Application> Handler<Tx> for A {
+    fn transactional(&self) -> bool {
+        false
+    }
+    fn uplink(
+        &mut self,
+        now: Instant,
+        request: UplinkRequest<'_>,
+        handle: UplinkHandle,
+        _tx: Option<&mut Tx>,
+    ) -> Result<UplinkReply, EffectFailed> {
+        Ok(self.uplink_or_later(now, request, handle))
+    }
+    fn uplink_done(&mut self, _now: Instant, _handle: UplinkHandle) {}
+    fn admits(&mut self, now: Instant, device: &DeviceId) -> bool {
+        Application::admits(self, now, device)
+    }
+    fn downlink_done(&mut self, now: Instant, handle: RequestHandle, result: DownlinkResult<'_>) {
+        Application::downlink_done(self, now, handle, result);
+    }
+    fn sighting(&mut self, now: Instant, device: &DeviceId, sighting: &Sighting) {
+        Application::sighting(self, now, device, sighting);
+    }
+}
+
+impl<Tx: ?Sized, A: TransactionalApplication<Tx>> Handler<Tx> for Transactional<A> {
+    fn transactional(&self) -> bool {
+        true
+    }
+    fn uplink(
+        &mut self,
+        now: Instant,
+        request: UplinkRequest<'_>,
+        handle: UplinkHandle,
+        tx: Option<&mut Tx>,
+    ) -> Result<UplinkReply, EffectFailed> {
+        self.0
+            .uplink_in(now, request, handle, tx.ok_or(EffectFailed)?)
+    }
+    fn uplink_done(&mut self, now: Instant, handle: UplinkHandle) {
+        self.0.uplink_done(now, handle);
+    }
+    fn admits(&mut self, now: Instant, device: &DeviceId) -> bool {
+        self.0.admits(now, device)
+    }
+    fn downlink_done(&mut self, now: Instant, handle: RequestHandle, result: DownlinkResult<'_>) {
+        self.0.downlink_done(now, handle, result);
+    }
+    fn sighting(&mut self, now: Instant, device: &DeviceId, sighting: &Sighting) {
+        self.0.sighting(now, device, sighting);
+    }
 }
 
 /// Observer of a [`Server`]. For recording tools.

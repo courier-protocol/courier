@@ -88,17 +88,39 @@ pub enum StoreError {
 
 /// Transactional storage.
 ///
+/// [`Self::transact`] is the same with steps that a function creates inside the open
+/// transaction. The application can write through [`Self::Tx`] in the same transaction.
+///
 /// `commit` applies all steps in their order or none of them, isolated from other instances, and
-/// returns `Ok` only after the result is durable. The index and duplicate rules of Sections 5.4
+/// returns `Ok` only after the result is durable. Isolated means: between an [`Op::Expect`] and
+/// the end of the transaction no other instance changes this record. A comparison at the level
+/// "read committed" is not enough. The store locks the row, also for a record that does not exist,
+/// or uses the level "serializable". The index and duplicate rules of Sections 5.4
 /// and 8.4 depend on this. If `commit` reports a failure although the transaction took effect,
 /// the next `Expect` finds the difference and the server loads its state again.
 ///
 /// The records MUST be the newest state. For a restored backup use
-/// [`Server::open_backup`](crate::Server::open_backup).
+/// [`Server::open_backup`](crate::Server::open_backup). [`Server::open`](crate::Server::open) on an
+/// old backup uses nonces a second time, and nothing detects it.
 pub trait Store {
+    /// Handle through which the application writes inside an open transaction.
+    type Tx: ?Sized;
     fn load(&mut self) -> Result<Vec<(Key, Value)>, StoreError>;
     fn commit(&mut self, ops: &[Op]) -> Result<(), StoreError>;
+    /// Opens a transaction, calls `body` once, applies the returned steps as [`Self::commit`]
+    /// does, and makes all of it durable.
+    ///
+    /// `Ok` means that the writes of `body` and all steps are durable. `Err` means that none of
+    /// them took effect, or that the effect is not known. It never means that a part took effect.
+    /// If `body` returns an error, nothing takes effect, and the function returns this error. If
+    /// `body` panics, nothing takes effect either: the store rolls back while the panic unwinds.
+    ///
+    /// The store needs a time limit for the transaction, because the server waits for it.
+    fn transact<T>(&mut self, body: &mut Body<'_, Self::Tx, T>) -> Result<T, StoreError>;
 }
+
+/// The work inside of [`Store::transact`]: the steps to write and a result for the caller.
+pub type Body<'a, Tx, T> = dyn FnMut(&mut Tx) -> Result<(Vec<Op>, T), StoreError> + 'a;
 
 /// Store in memory. It is not durable: after a restart the devices need a recovery
 /// (Section 8.5). For tests, simulations and experiments.
@@ -132,6 +154,14 @@ impl std::fmt::Debug for MemoryStore {
 }
 
 impl Store for MemoryStore {
+    type Tx = ();
+
+    fn transact<T>(&mut self, body: &mut Body<'_, (), T>) -> Result<T, StoreError> {
+        let (ops, result) = body(&mut ())?;
+        self.commit(&ops)?;
+        Ok(result)
+    }
+
     fn load(&mut self) -> Result<Vec<(Key, Value)>, StoreError> {
         Ok(self.records.iter().map(|(k, v)| (*k, v.clone())).collect())
     }
@@ -181,6 +211,15 @@ pub(crate) struct Db<S> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DbFailed;
 
+/// Why [`Db::transact`] failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransactFailed {
+    /// Nothing took effect.
+    NoEffect,
+    /// The store reported an error. The write can have taken effect.
+    Unknown,
+}
+
 impl<S: Store> Db<S> {
     pub fn new(store: S) -> Self {
         Db {
@@ -195,6 +234,45 @@ impl<S: Store> Db<S> {
         let before = self.backlog.len();
         self.backlog.extend(ops);
         self.flush().inspect_err(|_| self.backlog.truncate(before))
+    }
+
+    /// Runs `body` inside a transaction and writes the backlog and the steps of `body`, or nothing.
+    /// `None` from `body` takes everything back.
+    pub fn transact<T>(
+        &mut self,
+        body: impl FnOnce(&mut S::Tx) -> Option<(Vec<Op>, T)>,
+    ) -> Result<T, TransactFailed> {
+        if self.stale {
+            return Err(TransactFailed::NoEffect);
+        }
+        let (backlog, mut body) = (&self.backlog, Some(body));
+        let mut refused = false;
+        let result = self.store.transact(&mut |tx| {
+            let body = body.take();
+            let body = body.ok_or_else(|| StoreError::Failed("a second call".into()))?;
+            let Some((ops, result)) = body(tx) else {
+                refused = true;
+                return Err(StoreError::Failed("the application".into()));
+            };
+            let mut all = backlog.clone();
+            all.extend(ops);
+            Ok((all, result))
+        });
+        match result {
+            Ok(r) => {
+                self.backlog.clear();
+                Ok(r)
+            }
+            Err(e) => {
+                log::error!("store: {e}");
+                self.stale |= e == StoreError::Conflict;
+                Err(if refused || e == StoreError::Conflict {
+                    TransactFailed::NoEffect
+                } else {
+                    TransactFailed::Unknown
+                })
+            }
+        }
     }
 
     /// Writes `ops` now or, after a failure, with a later transaction. Returns `true` if the
@@ -296,6 +374,11 @@ mod tests {
 
     struct Flaky(MemoryStore, bool);
     impl Store for Flaky {
+        type Tx = ();
+        fn transact<T>(&mut self, body: &mut Body<'_, (), T>) -> Result<T, StoreError> {
+            let (ops, result) = body(&mut ())?;
+            self.commit(&ops).map(|()| result)
+        }
         fn load(&mut self) -> Result<Vec<(Key, Value)>, StoreError> {
             self.0.load()
         }
