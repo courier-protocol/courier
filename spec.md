@@ -6,7 +6,7 @@
 
 **Status:** Draft. Not an IETF document. No RFC number.
 
-**Author:** F. Schütte (@fschuette)
+**Author:** F. Schütte
 
 **Date:** December 2026
 
