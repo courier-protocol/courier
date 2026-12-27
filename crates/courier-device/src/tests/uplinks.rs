@@ -307,34 +307,23 @@ fn control_request_after_a_reboot_and_after_24_h() {
 #[test]
 fn uplink_index_window() {
     let (mut w, mut s) = active();
-    let mut last = Vec::new();
-    let mut sent = 0;
-    while sent < 200 {
+    // U = 0 is the control request after the handshake. No server answers these uplinks.
+    for sent in 0..56 {
         w.try_send(B0, &[sent], Some(MIN)).unwrap();
         w.tick();
-        if w.dev.state() != DeviceState::Ready {
-            break;
-        }
-        let up = w.offline();
-        if up.is_empty() {
-            break;
-        }
-        last = up;
-        sent += 1;
+        assert_eq!(w.offline().len(), 1, "uplink {sent}");
         w.advance(ms(300_000));
     }
-    // U = 0 is the control request after the handshake.
-    assert_eq!(sent, 56);
+    assert_ne!(w.dev.state(), DeviceState::Ready);
+    // An uplink that waits for an index makes the device queue one control request. Its response
+    // opens the window.
     w.try_send(B0, b"waits", None).unwrap();
     w.tick();
-    assert_ne!(w.dev.state(), DeviceState::Ready);
-    // A control request still gets an index, and its response opens the window.
-    w.dev.core.queue_control(0);
-    w.tick();
     assert_eq!(w.dev.state(), DeviceState::Ready);
+    assert_eq!(w.offline().len(), 1);
+    w.advance(ms(300_000));
     w.online(&mut [&mut s]);
     assert_eq!(s.got.last().unwrap(), b"waits");
-    assert!(!last.is_empty());
 }
 
 #[test]

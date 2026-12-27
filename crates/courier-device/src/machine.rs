@@ -747,7 +747,15 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
         };
         let silent =
             op.reached(x.meta.last_verified + self.control_interval()) && !self.control_pending(b);
-        if x.is_active() && (x.control_missing || silent) {
+        // The device ignores the response to an uplink that it deleted. After 56 such uplinks no
+        // application uplink gets an index. The response to a control request opens the window.
+        let blocked = !x.ctx.can_protect(UplinkClass::Application)
+            && x.ctx.can_protect(UplinkClass::Protocol)
+            && !self.control_pending(b)
+            && self.queue.iter().any(|(_, u)| {
+                u.binding as usize == b && u.kind == Kind::App && u.content == Content::Plain
+            });
+        if x.is_active() && (x.control_missing || silent || blocked) {
             self.queue_control(b);
         }
     }

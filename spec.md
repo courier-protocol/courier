@@ -505,6 +505,11 @@ The following rules keep the window small:
 - The device SHOULD queue a control request on a binding when it
   verified no response on this binding for 24 h. A device MAY use a
   longer interval of up to 7 days.
+- The device SHOULD queue a control request on a binding when an
+  application uplink waits for an index (Section 8.4) and no control
+  request is in the queue. The verified response raises U, so the
+  uplink gets an index. Without this rule a device that deleted 56
+  uplinks before their responses arrived stays silent for up to 7 days.
 - A verified uplink can arrive with a reported EID that the window does
   not resolve. The server SHOULD then search the counter values up to
   n_low + 4096 once. A match is evidence.
@@ -2248,7 +2253,8 @@ new context set. The first index is 0.
   per write. After a reboot it continues above the stored value.
 - The device MUST NOT assign an index above U + 64. It uses the indexes
   above U + 56 only for handshake and control messages. An application
-  uplink that gets no index waits unprotected in the device.
+  uplink that gets no index waits unprotected in the device. Section 3.3
+  states how the device gets a free index.
 - An uplink whose index is H - 64 or lower becomes EXPIRED.
 - The server MUST accept an index i that it did not process only if T -
   64 < i <= T + 64.
