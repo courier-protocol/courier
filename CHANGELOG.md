@@ -21,6 +21,8 @@ Content:
 Corrected shortly before the release:
 
 - The device core queues a control request while an uplink waits for an index.
+- The oldest supported Rust is 1.89. The documents named 1.88, but two
+  dependencies do not build with it.
 
 Known limits:
 

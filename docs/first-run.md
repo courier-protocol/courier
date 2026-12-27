@@ -10,7 +10,7 @@ gateway and server is real HTTPS, on your computer only.
 The programs are written in Rust. You build them from this repository, so you
 need these tools:
 
-- Rust 1.88 or later
+- Rust 1.89 or later
 - a C compiler
 - libclang, because one library contains C code
 - on Linux also `pkg-config` and the development files of D-Bus (`libdbus-1-dev`

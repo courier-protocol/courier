@@ -40,6 +40,17 @@ check)
     ;;
 notes)
     changes "${tag#v}"
+    [ ! -f west.yml ] || cat <<T
+
+## Use in a west manifest
+
+\`\`\`yaml
+    - name: $(basename "${GITHUB_REPOSITORY:-$(repository)}")
+      url: https://github.com/${GITHUB_REPOSITORY:-$(repository)}
+      revision: $(git rev-parse HEAD) # $tag
+      import: true
+\`\`\`
+T
     cat <<T
 
 ## Verify the files

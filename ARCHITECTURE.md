@@ -446,7 +446,7 @@ The defect needs a fix in `lakers`.
 
 ### 4.3 Build requirements
 
-- Host: Rust 1.88 or later, a C compiler and libclang (for `liboscore`).
+- Host: Rust 1.89 or later, a C compiler and libclang (for `liboscore`).
 - `thumbv7em-none-eabihf`: an ARM C compiler with libc headers.
   `scripts/check-embedded.sh` uses `arm-none-eabi-gcc` from `PATH` or the
   Zephyr SDK in `ZEPHYR_SDK_INSTALL_DIR`. Apple clang alone is not

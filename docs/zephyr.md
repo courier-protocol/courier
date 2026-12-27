@@ -111,7 +111,7 @@ Targets:
 The float ABI of the Rust target must equal the ABI of the C objects.
 The sample sets `CONFIG_FPU=y` for the nRF54L15 DK.
 
-Build requirements: cargo, rustc 1.88 or later with the target installed,
+Build requirements: cargo, rustc 1.89 or later with the target installed,
 libclang (bindgen), and the C compiler of the Zephyr build.
 
 ## 3. Layers and files

@@ -13,7 +13,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/license-Apache--2.0-00747a" alt="License: Apache-2.0">
   <img src="https://img.shields.io/badge/status-alpha-b83219" alt="Status: alpha">
-  <img src="https://img.shields.io/badge/Rust-1.88%2B-1f3148" alt="Rust 1.88 or newer">
+  <img src="https://img.shields.io/badge/Rust-1.89%2B-1f3148" alt="Rust 1.89 or newer">
 </p>
 
 Courier is an open protocol. It brings the messages of a battery-powered
@@ -51,7 +51,7 @@ or forge a message, so you do not have to trust it.
 
 ## Quick start
 
-You do not need hardware for this procedure. You need Rust 1.88 or newer, a C
+You do not need hardware for this procedure. You need Rust 1.89 or newer, a C
 compiler and libclang. The [releases](https://github.com/courier-protocol/courier/releases)
 contain the programs for Linux and macOS. With these programs you do not need a
 build: use `./courier-setup` in place of `cargo run -p courier-demo --bin courier-setup`.
