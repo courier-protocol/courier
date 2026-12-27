@@ -667,7 +667,10 @@ Each gap is marked with `SPEC-GAP:` in the code where code exists. The
 implementation takes the smallest safe interpretation. `spec.md` is
 unchanged in these points. The last column proposes a change of `spec.md`
 for the author. Quotations in the table have the wording of the revision
-of 2026-12-23.
+of 2026-12-23. The edition of December 2026 corrected the texts of gaps
+4 and 16 and fixed the form of the EID in Profile L (gap 29). Appendix D
+of `spec.md` lists the open points of the specification and names the
+gap numbers of this table.
 
 Gaps that need a decision of the author, because the code follows a text
 with a known weakness or because two safe readings exist: 26, 28, 35, 46,

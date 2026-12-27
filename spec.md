@@ -6,8 +6,6 @@
 
 **Status:** Draft. Not an IETF document. No RFC number.
 
-**Intended status:** Experimental
-
 **Author:** F. Schütte (@fschuette)
 
 **Date:** December 2026
@@ -18,12 +16,14 @@
 
 ## Abstract
 
-Courier carries CoAP messages between a Bluetooth Low Energy (BLE)
-device and an Internet server through gateways that neither side trusts.
-OSCORE protects every message end to end. EDHOC establishes the OSCORE
-keys with an ephemeral Diffie-Hellman exchange. A gateway forwards
-opaque bytes. It forwards them at once if it is online, or stores them
-and forwards them later.
+Courier carries messages of the Constrained Application Protocol (CoAP)
+between a Bluetooth Low Energy (BLE) device and an Internet server. The
+messages go through gateways that neither side trusts. Object Security
+for Constrained RESTful Environments (OSCORE) protects every message end
+to end. Ephemeral Diffie-Hellman Over COSE (EDHOC) establishes the
+OSCORE keys with an ephemeral Diffie-Hellman exchange. A gateway
+forwards opaque bytes. It forwards them at once if it is online, or
+stores them and forwards them later.
 
 Any party can run a gateway and any party can run a server. A device
 names its server in its advertisement. No central registry or vendor
@@ -44,6 +44,10 @@ an RFC only because that layout is familiar to implementers.
 This document is a draft. Each part of it can change. The registered
 values that are not assigned are marked TBD (Section 10).
 
+Appendix D lists the points that this version does not define. Two
+independent implementations cannot be sure to work together before these
+points are closed.
+
 This document had no external cryptographic review. Sections 5.4, 8.3
 and 8.4 define security mechanisms that are new (Section 2.3). Do not
 use the protocol to protect real data before such a review.
@@ -53,6 +57,10 @@ Where an implementation or another document differs from this document,
 this document is correct. This rule includes the source code and the
 other documents in the repository of this document. [RATIONALE] is
 informative.
+
+The security considerations are in Section 8.8. The privacy
+considerations are in Section 8.9. They are subsections of Section 8 so
+that the section numbers of earlier versions stay valid.
 
 All byte counts in this document are computed from the encodings
 (Appendix B). This document contains no measured value. The timers,
@@ -70,51 +78,51 @@ The licence of this document is the Apache License, Version 2.0.
     - [1.5. Notation](#15-notation)
 - [2. Architecture](#2-architecture)
     - [2.1. Overview](#21-overview)
-    - [2.2. Trust model](#22-trust-model)
-    - [2.3. Reused and new parts](#23-reused-and-new-parts)
+    - [2.2. Trust Model](#22-trust-model)
+    - [2.3. Reused and New Parts](#23-reused-and-new-parts)
     - [2.4. Versioning](#24-versioning)
 - [3. Identifiers](#3-identifiers)
-    - [3.1. Server name and hint](#31-server-name-and-hint)
+    - [3.1. Server Name and Hint](#31-server-name-and-hint)
     - [3.2. Binding](#32-binding)
     - [3.3. EID](#33-eid)
     - [3.4. Tag](#34-tag)
-    - [3.5. Message identifier](#35-message-identifier)
+    - [3.5. Message Identifier](#35-message-identifier)
 - [4. BLE Transport](#4-ble-transport)
     - [4.1. Advertisement](#41-advertisement)
-    - [4.2. GATT service](#42-gatt-service)
+    - [4.2. GATT Service](#42-gatt-service)
     - [4.3. Frames](#43-frames)
     - [4.4. Session](#44-session)
-    - [4.5. Device and uplink states](#45-device-and-uplink-states)
-    - [4.6. Connection limits](#46-connection-limits)
+    - [4.5. Device and Uplink States](#45-device-and-uplink-states)
+    - [4.6. Connection Limits](#46-connection-limits)
 - [5. End-to-End Messages](#5-end-to-end-messages)
     - [5.1. Format](#51-format)
     - [5.2. Uplinks](#52-uplinks)
     - [5.3. Downlinks](#53-downlinks)
     - [5.4. Duplicates](#54-duplicates)
-    - [5.5. Freshness of requests](#55-freshness-of-requests)
-    - [5.6. Control resource](#56-control-resource)
+    - [5.5. Freshness of Requests](#55-freshness-of-requests)
+    - [5.6. Control Resource](#56-control-resource)
 - [6. Gateway and Server Interface](#6-gateway-and-server-interface)
-    - [6.1. Discovery and consent](#61-discovery-and-consent)
+    - [6.1. Discovery and Consent](#61-discovery-and-consent)
     - [6.2. Sync](#62-sync)
-    - [6.3. Sync request](#63-sync-request)
-    - [6.4. Sync response](#64-sync-response)
-    - [6.5. Forwarding rules](#65-forwarding-rules)
-    - [6.6. Server rules for downlinks](#66-server-rules-for-downlinks)
-    - [6.7. Gateway caches](#67-gateway-caches)
+    - [6.3. Sync Request](#63-sync-request)
+    - [6.4. Sync Response](#64-sync-response)
+    - [6.5. Forwarding Rules](#65-forwarding-rules)
+    - [6.6. Server Rules for Downlinks](#66-server-rules-for-downlinks)
+    - [6.7. Gateway Caches](#67-gateway-caches)
 - [7. Blob Transfer](#7-blob-transfer)
     - [7.1. Format](#71-format)
-    - [7.2. Server resources](#72-server-resources)
+    - [7.2. Server Resources](#72-server-resources)
     - [7.3. Frames](#73-frames)
-    - [7.4. Device rules](#74-device-rules)
-    - [7.5. Gateway rules](#75-gateway-rules)
+    - [7.4. Device Rules](#74-device-rules)
+    - [7.5. Gateway Rules](#75-gateway-rules)
 - [8. Security](#8-security)
-    - [8.1. Credentials and provisioning](#81-credentials-and-provisioning)
+    - [8.1. Credentials and Provisioning](#81-credentials-and-provisioning)
     - [8.2. Handshake](#82-handshake)
-    - [8.3. Handshake over store-and-forward](#83-handshake-over-store-and-forward)
-    - [8.4. Security contexts](#84-security-contexts)
-    - [8.5. Key update and recovery](#85-key-update-and-recovery)
-    - [8.6. Change of server](#86-change-of-server)
-    - [8.7. Local claim](#87-local-claim)
+    - [8.3. Handshake over Store-and-Forward](#83-handshake-over-store-and-forward)
+    - [8.4. Security Contexts](#84-security-contexts)
+    - [8.5. Key Update and Recovery](#85-key-update-and-recovery)
+    - [8.6. Change of Server](#86-change-of-server)
+    - [8.7. Local Claim](#87-local-claim)
     - [8.8. Security Considerations](#88-security-considerations)
     - [8.9. Privacy Considerations](#89-privacy-considerations)
 - [9. Parameters](#9-parameters)
@@ -125,16 +133,17 @@ The licence of this document is the Apache License, Version 2.0.
 - [Appendix A. Firmware Update Profile](#appendix-a-firmware-update-profile)
 - [Appendix B. Byte Budgets and Test Vectors](#appendix-b-byte-budgets-and-test-vectors)
 - [Appendix C. Ranging Profile](#appendix-c-ranging-profile)
-    - [C.1. Evidence of the position](#c1-evidence-of-the-position)
-    - [C.2. New map keys](#c2-new-map-keys)
+    - [C.1. Evidence of the Position](#c1-evidence-of-the-position)
+    - [C.2. New Map Keys](#c2-new-map-keys)
     - [C.3. RSSI](#c3-rssi)
-    - [C.4. Order and consent of the device](#c4-order-and-consent-of-the-device)
-    - [C.5. Encryption of the link](#c5-encryption-of-the-link)
+    - [C.4. Order and Consent of the Device](#c4-order-and-consent-of-the-device)
+    - [C.5. Encryption of the Link](#c5-encryption-of-the-link)
     - [C.6. Procedure](#c6-procedure)
-    - [C.7. Trust and privacy](#c7-trust-and-privacy)
-    - [C.8. Position for other systems](#c8-position-for-other-systems)
-    - [C.9. Values and sizes](#c9-values-and-sizes)
-    - [C.10. State of this profile](#c10-state-of-this-profile)
+    - [C.7. Trust and Privacy](#c7-trust-and-privacy)
+    - [C.8. Position for Other Systems](#c8-position-for-other-systems)
+    - [C.9. Values and Sizes](#c9-values-and-sizes)
+    - [C.10. State of This Profile](#c10-state-of-this-profile)
+- [Appendix D. Open Issues](#appendix-d-open-issues)
 
 ## 1. Introduction
 
@@ -193,17 +202,9 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as
 shown here.
 
-Each key word states a requirement on an implementation of a device, a
-gateway or a server. This document states each such requirement in one
-place. Other sections refer to that place.
-
-Many rules of this document use the present tense without a key word,
-for example "the device sends `info`". Such a sentence defines the
-behaviour of the protocol. An implementation that conforms to this
-document shows this behaviour.
-
-The text marks examples, reasons and consequences as such. They are not
-requirements.
+Some rules of this document use the present tense without a key word.
+This version does not state a requirement level for these rules
+(Appendix D, D-16).
 
 ### 1.4. Terminology
 
@@ -214,15 +215,26 @@ requirements.
 | Gateway | A BLE central with intermittent or permanent Internet access that forwards messages between devices and servers. It holds no key material of devices or servers. |
 | Endpoint | A device or a server. |
 | Online, offline | A gateway is online while it has Internet access. Otherwise it is offline. |
+| Owner | The person or organization that holds a device and its claim code (Section 8.1). |
+| Operator | The party that runs a gateway or a server. |
+| Personal device | A phone or a similar device that one person uses and carries. |
+| Tool | The software of the owner that runs the local claim (Section 8.7). |
 | Binding | The relation between a device and one server: the server name, the pinned server credential and the security contexts. |
 | Entry | One pair of server name and EID in the advertisement and in `info`. A binding has one entry, or two during a recovery (Section 8.5). |
+| Entry index | The position of an entry in `info`. It selects the binding of a message in a session (Section 4.3). |
 | Message | One CoAP message in the format of Section 5.1. |
 | Uplink | A message from device to server. |
 | Downlink | A message from server to device. |
 | Hint | A 4-byte hash of the server name, sent in the advertisement. |
 | EID | Ephemeral identifier. A rotating value in the advertisement that only the server of the binding can map to the device. |
-| Tag | A hash of an EID. A gateway uses tags to recognize the target of a stored downlink. |
+| Tag | A hash of an EID. A gateway uses tags to recognize the target of a stored downlink. The tag of an AEAD algorithm has the name "authentication tag" in this document. |
 | Context set | The keys that one handshake produced for a binding (Section 8.4). |
+| Index | The counter value that selects the OSCORE context of one request (Section 8.4). It is not the entry index. |
+| Base context | The OSCORE context of a handshake that protects only the combined request and its response (Section 8.4). |
+| Home record | The record of a binding with a version, the server name and the accepted server credentials (Section 5.6). |
+| Control request | A POST request to the control resource `/.well-known/courier` inside OSCORE (Section 5.6). |
+| Combined request | The request of [RFC9668] that carries EDHOC `message_3` and an OSCORE-protected control request (Section 8.2). |
+| Unit | A part of a blob that a device requests: the blob map or one block (Section 7.1). |
 | Sighting | The record of a gateway that it received an advertisement with a given EID. |
 | Session | One BLE connection between a gateway and a device, from connection to disconnection. A handshake session is the state of one EDHOC run (Section 8.3). |
 | Sync | An HTTPS request from a gateway to a server that carries sightings and uplinks and returns downlinks. |
@@ -237,12 +249,17 @@ integers in byte layouts are big-endian. `uint32(x)` is a 4-byte
 big-endian integer. `||` is concatenation. `X[0..n]` is the first n+1
 bytes of X.
 
+SHA-256 is the hash function of [RFC6234]. HMAC-SHA-256 is HMAC
+[RFC2104] with SHA-256. HKDF is the function of [RFC5869].
+
 Bit 7 of an octet is the most significant bit. Bit 0 is the least
 significant bit. The figures show bit 7 on the left.
 
 A figure with a sequence of messages shows time from top to bottom. The
 figures are informative. Where a figure and the text differ, the text is
 correct.
+
+This section has open issues (Appendix D, D-30).
 
 
 ## 2. Architecture
@@ -277,7 +294,7 @@ bytes again (Sections 5.2 and 5.3). The only exception is `message_1` of
 an unprotected handshake, which is complete when the device verifies
 `message_2` (Section 4.5).
 
-### 2.2. Trust model
+### 2.2. Trust Model
 
 The device and the server of a binding trust each other after the
 handshake authenticates both (Section 8.2). They trust no other party.
@@ -305,7 +322,7 @@ The security properties are:
 Availability is not a security property of this protocol. Section 8.8
 lists the attacks that stay possible.
 
-### 2.3. Reused and new parts
+### 2.3. Reused and New Parts
 
 Courier takes these parts from published standards:
 
@@ -372,15 +389,17 @@ version 1 use map keys of 16 and above, which the CDDL shows as
 ext-key = uint .ge 16
 ```
 
+This section has open issues (Appendix D, D-21).
+
 
 ## 3. Identifiers
 
-### 3.1. Server name and hint
+### 3.1. Server Name and Hint
 
 The `server-name` identifies a server. The `server-name` is a DNS host
 name in lowercase A-label form [RFC5890] without a trailing dot and
-without a port. Its length is 4 to 100 bytes. A device and a server MUST
-NOT use an IP address literal as a `server-name`.
+without a port. Its length is 4 to 100 bytes. A `server-name` MUST NOT
+be an IP address literal.
 
 ```
 hint = SHA-256("courier hint" || 0x00 || server-name)[0..3]
@@ -394,6 +413,8 @@ the device sends in `info` (Section 4.2).
 
 No registry maps hints to names. A gateway learns the name from the
 device and resolves it with DNS (Section 6.1).
+
+This section has open issues (Appendix D, D-10).
 
 ### 3.2. Binding
 
@@ -494,6 +515,8 @@ device makes sightings of this device unresolvable until the next
 evidence. It has no effect on uplinks, because the server finds the
 context of an uplink from the message itself.
 
+This section has open issues (Appendix D, D-13).
+
 ### 3.4. Tag
 
 ```
@@ -504,7 +527,7 @@ tag = SHA-256("courier tag" || eid)[0..7]
 addresses a downlink with tags. A gateway computes the tag of each EID
 it hears and compares. A gateway cannot compute an EID from a tag.
 
-### 3.5. Message identifier
+### 3.5. Message Identifier
 
 ```
 msg-id = SHA-256(msg)[0..7]
@@ -642,7 +665,9 @@ These values are RECOMMENDED. A device MAY use an interval of up to
 10.24 s while no uplink is QUEUED. The times count from the moment at
 which the device entered the READY state (Section 4.5).
 
-### 4.2. GATT service
+This section has open issues (Appendix D, D-1).
+
+### 4.2. GATT Service
 
 The service UUID is the UUID of the advertised profile. The service has
 one characteristic:
@@ -691,6 +716,15 @@ received in this session. After a wake advertisement (Section 4.1) the
 gateway has no advertised hint and EID. It then omits this check and
 takes the hint and the EID from `info`.
 
+The form of the `eid` follows the profile. In a session of Profile L,
+the device MUST send `eid[0..5]` (6 bytes) as the `eid` of each entry.
+In a session of Profile S, the device MUST send the `eid` with 8 bytes.
+In Profile L, the gateway compares the advertised hint with `hint[0..2]`
+of each `server-name`. The tag of Section 3.4 then has the same input in
+the device, the gateway and the server.
+
+This section has open issues (Appendix D, D-21).
+
 ### 4.3. Frames
 
 The first byte of every frame is the header.
@@ -698,7 +732,7 @@ The first byte of every frame is the header.
 ```
    7   6   5   4   3   2   1   0
  +---+---+---+---+---+---+---+---+
- | type  |    depend on type     |
+ | type  |  depend on the type   |
  +---+---+---+---+---+---+---+---+
 
        Figure 5: Frame Header
@@ -814,6 +848,8 @@ and 1 byte for each other segment:
 An attribute value is at most 512 bytes [BT-CORE]. With ATT_MTU 517 a
 frame therefore holds 512 bytes.
 
+This section has open issues (Appendix D, D-19, D-20 and D-22).
+
 ### 4.4. Session
 
 ```
@@ -831,7 +867,7 @@ Gateway                                          Device
   | WAIT(n) (if a server answer is pending) ------> |
   | MSG response from server ---------------------> |
   | <---------------------------- ACK, END          |
-    | END ------------------------------------------> |
+  | END ------------------------------------------> |
   |                                 device disconnects
 
             Figure 8: Example of a Session
@@ -900,7 +936,9 @@ SHOULD disconnect 2 s after both sides sent an END that is not void, if
 the device did not disconnect. The gateway SHOULD disconnect a session
 that lasts longer than the limits of the device.
 
-### 4.5. Device and uplink states
+This section has open issues (Appendix D, D-17, D-18 and D-19).
+
+### 4.5. Device and Uplink States
 
 Each uplink in the device has one of these states:
 
@@ -909,7 +947,7 @@ Each uplink in the device has one of these states:
 | QUEUED | The uplink waits for a gateway. |
 | HANDED-OFF | The device offered the uplink in a session. The re-offer timer runs. |
 | DONE | The uplink is complete and deleted. |
-| EXPIRED | The lifetime ended before the uplink was complete. The uplink is deleted and the application is informed. |
+| EXPIRED | The lifetime ended before the uplink was complete. The device deletes the uplink and informs the application. |
 
 | From | Event | To |
 |------|-------|----|
@@ -965,7 +1003,9 @@ A device accepts connections in IDLE, WAITING and READY, within the
 limits of Section 4.6. A device that supports a second simultaneous
 connection MAY continue to advertise in CONNECTED.
 
-### 4.6. Connection limits
+This section has open issues (Appendix D, D-26).
+
+### 4.6. Connection Limits
 
 A device cannot identify gateways. It therefore limits connections in
 total.
@@ -985,10 +1025,11 @@ payload. Gateways then still record sightings. The 6 tokens that IDLE
 and WAITING do not use are a reserve for sessions that carry a queued
 uplink. Connections that only read `info` cannot use them up.
 
-After the end of a session, a gateway MUST NOT connect to a device with
-the same EID for 60 s. This time is the hold-down. The hold-down does
-not apply if the gateway received a new downlink for this device after
-that session. The hold-down takes precedence over `DATA_READY`.
+After the end of a session with a device, the gateway MUST NOT connect
+to a device with the same EID for 60 s. This time is the hold-down. The
+hold-down does not apply if the gateway received a new downlink for this
+device after that session. The hold-down takes precedence over
+`DATA_READY`.
 
 A gateway connects to a device when no hold-down applies and at least
 one of these conditions is true:
@@ -1026,6 +1067,8 @@ A gateway that receives the payload MUST ignore the wake advertisement.
 
 A gateway that holds a downlink without the `wake` flag delivers it when
 it connects for another reason.
+
+This section has open issues (Appendix D, D-7 and D-25).
 
 
 ## 5. End-to-End Messages
@@ -1089,8 +1132,8 @@ response carries no `kid`. The requester finds the request of a response
 by the token and then verifies the response with the context of that
 request. It discards a response that matches no pending request.
 
-OSCORE does not protect the token ([RFC8613] Appendix D.5.1). A gateway
-can change it. A response to a copy with a changed token then matches no
+OSCORE does not protect the token ([RFC8613] Section 4.2). A gateway can
+change it. A response to a copy with a changed token then matches no
 pending request, and the requester discards it. The effect equals a
 dropped message. With the rule of Section 5.4, such a copy does not
 block the genuine one.
@@ -1098,12 +1141,14 @@ block the genuine one.
 An endpoint MUST NOT use the Observe option [RFC7641] in version 1,
 because each request has exactly one response (Section 8.4).
 
+This section has open issues (Appendix D, D-5).
+
 ### 5.2. Uplinks
 
 An uplink that is a request is complete when the device verifies the
-OSCORE response to it. This is the only acknowledgement. Under the rules
-of Section 5.1, a response without valid OSCORE protection does not
-complete an uplink. The only exception is `message_1` of an unprotected
+OSCORE response to it. This is the only acknowledgement. The device MUST
+NOT complete an uplink because of a response without valid OSCORE
+protection. The only exception is `message_1` of an unprotected
 handshake, which a verified `message_2` completes (Section 8.3).
 
 The response reaches the device on one of two paths. The device MUST
@@ -1131,9 +1176,11 @@ response. The server MUST continue to distribute the request until then,
 or until the server abandons it (Section 6.6). A statement of a gateway
 about delivery does not exist in this protocol.
 
-The server MUST NOT have more than 4 downlink requests per binding that
-are not complete (Section 8.4). The device executes downlink requests in
+Section 8.4 limits the downlink requests of a binding that are neither
+complete nor abandoned to 4. The device executes downlink requests in
 the order of their indexes (Section 5.5).
+
+This section has open issues (Appendix D, D-14 and D-27).
 
 ### 5.4. Duplicates
 
@@ -1155,7 +1202,7 @@ contains `message_3` and the OSCORE ciphertext. The hash does not cover
 the token, the outer code and the other outer options. A gateway can
 change them without an effect on the OSCORE verification.
 
-A receiver (server for uplinks, device for downlinks) handles a
+A receiver (server for uplinks, device for downlinks) MUST handle a
 protected request in this order:
 
 1. It finds the context from the `kid` (Section 8.4).
@@ -1185,11 +1232,10 @@ Retention:
   processed the request. The 96 h are the uplink lifetime of 72 h plus
   the gateway storage of 24 h.
 - The device MUST keep the stored responses for the 4 highest downlink
-  indexes that it processed (Section 8.4). It MUST keep each response
-  for 96 h after it processed the request. After 96 h the device MUST
-  delete the response and keep only the record. It then discards copies
-  of this request. The limit bounds the time in which a recorded request
-  identifies the device (Section 8.9).
+  indexes that it processed (Section 8.4). It MUST delete each of them
+  96 h after it processed the request and keep only the record. It then
+  discards copies of this request. The limit bounds the time in which a
+  recorded request identifies the device (Section 8.9).
 - The device SHOULD keep the responses in non-volatile memory. If the
   device loses a response in a reboot, it discards later copies of that
   request. The server abandons the request after its own timeout.
@@ -1197,7 +1243,9 @@ Retention:
 The server keeps the same cache for the EDHOC messages of a handshake
 (Section 8.3).
 
-### 5.5. Freshness of requests
+This section has open issues (Appendix D, D-2 and D-12).
+
+### 5.5. Freshness of Requests
 
 OSCORE shows that a downlink request is authentic and was not processed
 before. It does not show when the server sent it. A gateway can hold a
@@ -1223,7 +1271,8 @@ The requirement depends on the request:
 | Action with physical, safety or access effect (for example unlock) | The device MUST use Echo. Default `ECHO_LIFETIME` 30 s. The action therefore needs an online gateway. |
 
 **Order.** Gateways can deliver downlink requests in any order. The
-device executes them in the order of their indexes (Section 8.4):
+device executes them in the order of their indexes. Section 8.4 states
+the requirements with the limits of the window:
 
 - The device executes a request only if its index is higher than every
   index that the device processed.
@@ -1243,7 +1292,9 @@ Uplinks carry no trusted time. The `age` of Section 6.3 comes from the
 gateway. A device with a clock puts the time of a reading into the
 protected payload.
 
-### 5.6. Control resource
+This section has open issues (Appendix D, D-4).
+
+### 5.6. Control Resource
 
 Device and server each offer the resource `/.well-known/courier` inside
 OSCORE. The method is POST, the Content-Format is 60 (application/cbor)
@@ -1293,9 +1344,9 @@ The device sends a control request in these cases:
 ## 6. Gateway and Server Interface
 
 A gateway talks to a server with HTTP [RFC9110] over TLS 1.3 [RFC9846]
-on TCP port 443. The server MUST support HTTP/1.1 and SHOULD support
-HTTP/2. All resources are below `/.well-known/courier` [RFC8615] on the
-host `server-name`:
+on TCP port 443. The server MUST support HTTP/1.1 [RFC9112] and SHOULD
+support HTTP/2 [RFC9113]. All resources are below `/.well-known/courier`
+[RFC8615] on the host `server-name`:
 
 | Resource | Method | Use |
 |----------|--------|-----|
@@ -1310,24 +1361,26 @@ A gateway MUST NOT send credentials, cookies, a client certificate or an
 identifier of itself. A gateway MUST NOT follow redirects on these
 resources. A gateway MUST NOT send a sync request as TLS early data.
 
-### 6.1. Discovery and consent
+### 6.1. Discovery and Consent
 
 A gateway learns a `server-name` only from the `info` of a device. Any
 BLE node can send any name. Before a gateway sends data that comes from
 a device to a host, it MUST complete the consent check for this name:
 
-1. The gateway resolves the name to addresses (A and AAAA records).
+1. The gateway resolves the name to addresses with DNS [RFC1034]
+   [RFC1035] (A and AAAA records).
 2. The gateway MUST discard the addresses of the following three kinds.
    The operator of a gateway MAY switch this filter off for a private
    deployment. The gateway connects to an address that it checked,
    without a second resolution.
-    - Addresses that the IANA special-purpose address registries do not
-      list as globally reachable.
+    - Addresses in a block of the IANA special-purpose address
+      registries [RFC6890] that does not have the value True for
+      "Globally Reachable".
     - Multicast addresses.
     - Addresses in the prefixes of the interfaces of the gateway.
-3. The gateway opens a TLS 1.3 connection with the name in SNI. It
-   validates the certificate chain against the trust store of its
-   platform and matches the certificate with `server-name` per
+3. The gateway opens a TLS 1.3 connection with the name in SNI. It MUST
+   validate the certificate chain against the trust store of its
+   platform. It MUST match the certificate with `server-name` per
    [RFC9525].
 4. The gateway sends `GET /.well-known/courier` and expects status 200
    with a `consent` body.
@@ -1378,6 +1431,8 @@ It MUST complete the check before it forwards them.
 A gateway keeps the names that passed the check per hint, at most 4 per
 hint, and removes the least recently used name first. It also keeps the
 names with a cached failure per hint for the failure time.
+
+This section has open issues (Appendix D, D-9).
 
 ### 6.2. Sync
 
@@ -1445,7 +1500,7 @@ to a server only sightings and uplinks that belong to this server:
   NOT add RSSI or location to a sighting unless it read the name from
   the `info` of the device with this EID.
 
-### 6.3. Sync request
+### 6.3. Sync Request
 
 ```cddl
 sync-request = {
@@ -1538,7 +1593,9 @@ Bluetooth Channel Sounding.
 A server MUST accept a request body of at least 65536 bytes. The items
 are independent. A gateway with more data sends several requests.
 
-### 6.4. Sync response
+This section has open issues (Appendix D, D-24).
+
+### 6.4. Sync Response
 
 ```cddl
 sync-response = {
@@ -1584,10 +1641,10 @@ A gateway handles a `downlink` as follows:
 
 - It stores the downlink under the `server-name` of this connection
   until the TTL ends.
-- It delivers the downlink only in a session with a device that lists
-  this `server-name` in `info`. The target is the entry with this name
-  whose EID has a tag in key 1. If key 5 is present, a second entry is
-  also a target. It is the entry with this name from which the device
+- It MUST deliver the downlink only in a session with a device that
+  lists this `server-name` in `info`. The target is the entry with this
+  name whose EID has a tag in key 1. If key 5 is present, a second entry
+  is also a target. It is the entry with this name from which the device
   offered an uplink with this `msg-id` in the same session.
 - If a session with such a device is active, it sends the message at
   once.
@@ -1615,7 +1672,9 @@ HTTP status codes:
 | 429, 503 | Overload | Wait for the time in `Retry-After`, or 60 s without it. Keep the uplinks. |
 | other, or a body that does not parse | Failure | Keep the uplinks. Retry after 60 s, doubling up to 1 h. |
 
-### 6.5. Forwarding rules
+This section has open issues (Appendix D, D-18 and D-23).
+
+### 6.5. Forwarding Rules
 
 1. A gateway that is online during a session forwards each complete
    uplink in a sync at once. It writes the downlinks of the response to
@@ -1630,7 +1689,7 @@ HTTP status codes:
    remove duplicates across sessions. The exception is identical
    `msg-id` values for the same server in its own cache.
 
-### 6.6. Server rules for downlinks
+### 6.6. Server Rules for Downlinks
 
 The server holds each downlink request until it verifies the response or
 abandons the request. The server holds each response to an uplink in the
@@ -1677,7 +1736,8 @@ n' + ceil((age + carry time) / 900 s) + 2. The following limits apply:
   the window of Section 3.3. The server therefore gives no such copy for
   an EID that is more than 96 counter values (24 h) older than the
   newest evidence.
-- A downlink has at most 98 tags. They cover 24 h.
+- A downlink has at most 98 tags. They cover 24 h. If the formula gives
+  more counter values, the server omits the highest ones.
 - The server gives at most 8 such copies of one message in 6 h. It gives
   at most 2 of them to one source prefix (IPv4 /24, IPv6 /48).
 - The server SHOULD offer a setting per device that disables this path
@@ -1701,7 +1761,7 @@ SHOULD limit the stored state per device. The server MUST complete the
 OSCORE or EDHOC verification of an uplink before it does work that is
 more costly than this verification.
 
-### 6.7. Gateway caches
+### 6.7. Gateway Caches
 
 A gateway SHOULD keep its cache in non-volatile memory.
 
@@ -1754,7 +1814,7 @@ before it computes the hashes. The key reaches the device in an
 OSCORE-protected message. Encryption and the meaning of the content are
 outside this section (Appendix A defines them for firmware).
 
-### 7.2. Server resources
+### 7.2. Server Resources
 
 ```
 GET /.well-known/courier/blob/<id>/map     -> blob-map
@@ -1779,7 +1839,7 @@ header(0x44)  entry:uint8  blob-id:16 bytes  first:uint16
               bitmap:1..32 bytes
 
  +--------+-------+---- ... ----+-------+-------+--- ... ---+
-  |  0x44  | entry |   blob-id   |     first     |  bitmap   |
+ |  0x44  | entry |   blob-id   |     first     |  bitmap   |
  +--------+-------+---- ... ----+-------+-------+--- ... ---+
 
                  Figure 11: BLOB-WANT Frame
@@ -1798,7 +1858,7 @@ state: 0 = units follow, 1 = fetch in progress, 2 = not available,
        3 = refused
 
  +--------+---- ... ----+-------+
-  |  0x45  |   blob-id   | state |
+ |  0x45  |   blob-id   | state |
  +--------+---- ... ----+-------+
 
     Figure 12: BLOB-STATUS Frame
@@ -1813,7 +1873,7 @@ header(0x80)  unit:uint16  offset:uint16  data
  |  0x80  |     unit      |    offset     |    data     |
  +--------+-------+-------+-------+-------+---- ... ----+
 
-                   Figure 13: BLOB Data Frame
+               Figure 13: BLOB Data Frame
 ```
 
 `offset` is the position of `data` in the unit. The frames belong to the
@@ -1823,7 +1883,9 @@ the order of their offsets. BLOB frames have no ACK.
 Blob transfer needs an ATT_MTU of at least 185. With ATT_MTU 247 a frame
 carries 239 bytes of data and a block needs 18 frames.
 
-### 7.4. Device rules
+This section has open issues (Appendix D, D-28).
+
+### 7.4. Device Rules
 
 1. The device sets `BLOB_WANTED` while it needs units and its budget
    allows a transfer. The default budget is 4 blob sessions per hour. A
@@ -1831,7 +1893,7 @@ carries 239 bytes of data and a block needs 18 frames.
    `BLOB_WANTED` does not change the advertising interval.
 2. In a session, the device first completes the exchange of Section 4.4
    up to its END. It then sends BLOB-WANT.
-3. The device requests unit 0 first and verifies it against the
+3. The device MUST request unit 0 first and MUST verify it against the
    `blob-id`.
 4. The device MUST verify each block against the map before it marks the
    block as received. It SHOULD verify the block in RAM before it writes
@@ -1850,7 +1912,7 @@ carries 239 bytes of data and a block needs 18 frames.
 8. The device SHOULD request at most 32 units per BLOB-WANT and SHOULD
    start at a random missing unit (Section 8.9).
 
-### 7.5. Gateway rules
+### 7.5. Gateway Rules
 
 A gateway that does not offer blob transfer answers BLOB-WANT with
 state 3. Messages have priority over blob data in a session.
@@ -1875,10 +1937,12 @@ It SHOULD then fetch the rest of the blob, because devices of one
 product usually request the same blob. A `blob-hint` in a sync response
 names a blob that the gateway MAY fetch in advance. It names no device.
 
+This section has open issues (Appendix D, D-28).
+
 
 ## 8. Security
 
-### 8.1. Credentials and provisioning
+### 8.1. Credentials and Provisioning
 
 Device and server authenticate each other with static Diffie-Hellman
 keys on P-256. No pre-shared symmetric key exists. The server database
@@ -1890,7 +1954,7 @@ handshake as the device.
 | Stored in the device | Size | Note |
 |----------------------|------|------|
 | Static P-256 key pair | 64 bytes | Generated in the device. The private key never leaves it. |
-| `CRED_I` | about 107 bytes | CWT Claims Set (CCS) with `sub`, `kid` and the public key as COSE_Key ([RFC9528] Section 3.5.2). `kid_I` is 8 random bytes. |
+| `CRED_I` | about 107 bytes | CWT Claims Set (CCS) [RFC8392] with `sub`, `kid` and the public key as COSE_Key [RFC9052] ([RFC9528] Section 3.5.2). `kid_I` is 8 random bytes. |
 | Home record per binding | about 99 bytes per `CRED_R` plus the name | Section 5.6. `CRED_R` is a CCS of the server. Its `kid_R` is 1 byte. |
 | Hash of the claim code | 32 bytes | SHA-256 of a random 16-byte code (Section 8.7). |
 | Claim permission | 1 bit | Set at manufacture. No message changes it (Section 8.7). |
@@ -1922,7 +1986,7 @@ Courier uses EDHOC [RFC9528] with these fixed parameters:
 | `C_I` | An integer from -24 to 23, which EDHOC encodes in one byte. The device selects a value that no other handshake session of the device uses ([RFC9668] Section 4.1.1). A device with one binding uses 0. |
 | `C_R` | 4 random bytes, unique among the sessions of the server |
 | EAD | Not used. A receiver ignores non-critical EAD items. |
-| `message_4` | Not used ([RFC9668] excludes it). |
+| `message_4` | Not used ([RFC9668] Section 3.3.1 excludes it). |
 
 A server MAY also support cipher suites 0 and 3. This document defines
 no use for them.
@@ -1957,7 +2021,7 @@ Device (Initiator)                                Server (Responder)
                  Figure 14: Handshake Messages
 ```
 
-1. The device verifies `message_2` against the `CRED_R` values of the
+1. The device MUST verify `message_2` against the `CRED_R` values of the
    home record before it sends `message_3`. DNS, the gateway and the
    consent check are not inputs to this decision.
 2. The third message is the combined request of [RFC9668]. Its OSCORE
@@ -1980,7 +2044,9 @@ Message sizes (Appendix B): `message_1` 63 bytes, `message_2` 56 bytes,
 combined request 80 bytes with a `ctl-up` of 7 bytes. Each fits one
 frame at ATT_MTU 87 or more.
 
-### 8.3. Handshake over store-and-forward
+This section has open issues (Appendix D, D-8).
+
+### 8.3. Handshake over Store-and-Forward
 
 A handshake can take days, because each message can wait in a gateway.
 [RFC9528] leaves the lifetime of handshake state to the transport. This
@@ -2011,7 +2077,7 @@ Device                    Gateways                        Server
   |                           |      verify both parts,      |
   |                           |      commit session          |
   |                           |                              |
-    |                           |   downlink: response,        |
+  |                           |   downlink: response,        |
   |                           |   tag of EID_hs, key 5       |
   |                           | <--------------------------- |
   | combined request          |                              |
@@ -2076,13 +2142,14 @@ Server rules:
   delete a session after 2^20 failed combined requests in total.
 - In a key update the server MUST check that `ID_CRED_I` in `message_3`
   names the device whose context protected `message_1`.
-- The order rule: a verified combined request creates NEXT (Section 8.5)
-  only if its session is the newest. The server compares the sessions by
-  creation time. The other sessions are those of the NEXT and the CUR
-  that the server holds for this device. If the session of the request
-  is not newer than both, the server deletes the session and sends no
-  response. When the server creates NEXT, it deletes the older sessions
-  of key updates of this device.
+- The order rule: the server MUST create NEXT (Section 8.5) from a
+  verified combined request only if the session of this request is the
+  newest. The server compares the sessions by creation time. The other
+  sessions are those of the NEXT and the CUR that the server holds for
+  this device. If the session of the request is not newer than both, the
+  server deletes the session and sends no response. When the server
+  creates NEXT, it deletes the older sessions of key updates of this
+  device.
 - For unprotected handshakes the server SHOULD limit pending sessions to
   1000 per source prefix and SHOULD have a limit for all prefixes
   together. At the limit of a prefix it removes the oldest session of
@@ -2097,9 +2164,10 @@ abort, one changed byte ends the handshake, and the device waits for the
 lifetime of its session. [RFC9528] Section 9.7 lets an implementation
 ignore a message that is likely forged. [RFC9528] Section 9.1 bases a
 part of its analysis on the abort. The limit of 2^20 failures replaces
-the abort. With tags of 64 bits, the probability that a forged combined
-request passes is then at most 2^-44 per session. This bound is an
-inference and is part of the review that Section 2.3 requires.
+the abort. With authentication tags of 64 bits, the probability that a
+forged combined request passes is then at most 2^-44 per session. This
+bound is an inference and is part of the review that Section 2.3
+requires.
 
 The order rule stops a combined request that a gateway held back. Such a
 request cannot replace the context set of a handshake that the device
@@ -2109,16 +2177,18 @@ A pending session needs about 200 bytes in the server. An attacker with
 many addresses, or an attacker behind the same address prefix as honest
 gateways, can evict pending sessions and so delay first handshakes. If
 the server evicted the session of a device, the device gets no response
-to its combined request. The device replaces the handshake session after
-24 h. This attack does not affect devices with an active context,
-because the server authenticates their key updates before it creates a
-session.
+to its combined request. The device can replace the handshake session
+after 24 h and 3 offers of the combined request (device rules above).
+This attack does not affect devices with an active context, because the
+server authenticates their key updates before it creates a session.
 
 A manufacturer or installer SHOULD complete the first handshake before
 the owner receives the device. With offline gateways a first handshake
 needs three transfers in sequence.
 
-### 8.4. Security contexts
+This section has open issues (Appendix D, D-2 and D-3).
+
+### 8.4. Security Contexts
 
 OSCORE parameters: AEAD AES-CCM-16-64-128, HKDF SHA-256 [RFC9053]. The
 keys of a context set come from the EDHOC exporter ([RFC9528]
@@ -2180,8 +2250,8 @@ new context set. The first index is 0.
   above U + 56 only for handshake and control messages. An application
   uplink that gets no index waits unprotected in the device.
 - An uplink whose index is H - 64 or lower becomes EXPIRED.
-- The server accepts an index i that it did not process, if T - 64 < i
-  <= T + 64.
+- The server MUST accept an index i that it did not process only if T -
+  64 < i <= T + 64.
 
 **Downlink indexes.** Let A be the highest index for which the server
 verified a response, and `top` the highest index that the device
@@ -2194,12 +2264,12 @@ processed. A and `top` are -1 in a new context set. The first index is
   j - 4 or lower is not complete and not abandoned.
 - The server MUST NOT assign an index above A + 32. It uses the index
   A + 32 only for a control request with `rekey`.
-- The device executes a request with an index i that it did not process,
-  if top < i <= top + 32.
-- If top - 4 < i < top, the device answers a request with an index i
-  that it did not process with 4.09. It does not execute this request
+- The device MUST execute a request with an index i that it did not
+  process only if top < i <= top + 32.
+- If top - 4 < i < top, the device MUST answer a request with an index i
+  that it did not process with 4.09. It MUST NOT execute this request
   (Section 5.5).
-- The device discards a request with any other index.
+- The device MUST discard a request with any other index.
 - The device MUST store `top` and the processed indexes above top - 4 in
   non-volatile memory before it processes a request.
 
@@ -2214,7 +2284,9 @@ Salt, `K_eid`, `K_kid` and the counters. Each key protects two messages,
 so the limits for AEAD use are not reached. An endpoint MUST NOT delete
 a context because a verification failed.
 
-### 8.5. Key update and recovery
+This section has open issues (Appendix D, D-2, D-11, D-14 and D-26).
+
+### 8.5. Key Update and Recovery
 
 A key update is a new handshake while a context is active. It gives new
 keys that do not depend on the old ones. A binding holds up to three
@@ -2279,7 +2351,9 @@ and the handshake authenticates the server.
 
 The protocol does not use KUDOS or EDHOC_KeyUpdate ([RATIONALE]).
 
-### 8.6. Change of server
+This section has open issues (Appendix D, D-4, D-5, D-12 and D-31).
+
+### 8.6. Change of Server
 
 The server of a binding can move the device to another server, or
 replace its own key, with a home record (Section 5.6).
@@ -2320,7 +2394,9 @@ Special cases:
 The old server holds only the public key of the device. After the change
 it cannot impersonate the device and cannot read its traffic.
 
-### 8.7. Local claim
+This section has open issues (Appendix D, D-6).
+
+### 8.7. Local Claim
 
 The local claim lets the owner set a new server when the old server no
 longer exists. It needs physical access to the device and the claim
@@ -2346,13 +2422,14 @@ such a product MUST state this to the owner.
    by value (COSE header parameter `kccs`), and the device sends
    `ID_CRED_I` with `CRED_I` by value.
 4. The tool compares SHA-256(`CRED_I`) with the value that the owner
-   holds. On a mismatch it stops.
+   holds. On a mismatch the tool MUST stop.
 5. The tool answers the combined request with a `ctl-down` that contains
    the claim code and a home record.
 6. The device compares SHA-256 of the code with the stored hash. If they
    are equal and the device has the claim permission, the device deletes
    all bindings and their contexts. It then creates one binding from the
-   record.
+   record. In every other case the device MUST NOT delete or create a
+   binding.
 7. The device sends a control request under the context of the claim,
    with key 5 of `ctl-up`. The value is 0 for a successful claim, 1 for
    a wrong code and 2 for a missing claim permission. The tool answers
@@ -2372,6 +2449,8 @@ Any BLE node that connects in the window can run step 3. It receives
 `CRED_I` and can use up the 3 handshakes. The owner then opens the
 window again.
 
+This section has open issues (Appendix D, D-15).
+
 ### 8.8. Security Considerations
 
 This section lists the attacks that the design considers and the result
@@ -2388,7 +2467,7 @@ had no external cryptographic review (Section 2.3).
 | Forge the completion of a request | Prevented. Only a verified OSCORE response completes a request (Sections 5.2, 5.3). |
 | Send ACK for an uplink and drop it | Possible. The device offers the uplink again after the re-offer timer, at the latest after 1 h, and in every other session (Section 4.5). A gateway that stays near the device and takes every offer can suppress its uplinks. |
 | Replay a message | The receiver returns the stored response (Section 5.4). |
-| Change the token or an outer option of a copy | The copy is processed like the genuine message, and its response is discarded by the requester. The genuine copy still gets the stored response (Section 5.4). |
+| Change the token or an outer option of a copy | The receiver processes the copy like the genuine message, and the requester discards its response. The genuine copy still gets the stored response (Section 5.4). |
 | Change `message_3` or the ciphertext of a combined request | The server discards the copy and keeps the session (Section 8.3). |
 | Deliver an old combined request late | It cannot replace a newer context set (Section 8.3). |
 | Drop messages | Possible. The requester offers the message again through other gateways. |
@@ -2398,7 +2477,7 @@ had no external cryptographic review (Section 2.3).
 | Move the EID window of the server with old EIDs or false ages | Prevented. Evidence only raises the window, and `age` is not used (Section 3.3). |
 | Receive downlinks for a device that is not near | Possible only with a relayed or recently heard EID. The copies are OSCORE-protected and the server keeps distributing. |
 | Use up the copies for offline gateways | Limited to 2 of 8 copies per source prefix. An attacker with four prefixes can take all copies of a message for 6 h. The online path is not affected (Section 6.6). |
-| Evict pending handshake sessions in the server | Possible for an attacker with many addresses or in the same address prefix. The device starts again after 24 h (Section 8.3). |
+| Evict pending handshake sessions in the server | Possible for an attacker with many addresses or in the same address prefix. The device can start again after 24 h and 3 offers of the combined request (Section 8.3). |
 | Start a recovery with a forged 4.01 | Possible only if the device verified no response for 24 h. The device then shows `EID_hs` for at most 72 h (Section 8.5). |
 | Link the messages of a device | Limited (Section 8.9). |
 | Use the gateway of another party to send traffic to a host that does not run Courier | Prevented by the consent check (Section 6.1). |
@@ -2427,7 +2506,7 @@ had no external cryptographic review (Section 2.3).
 | Queue downlinks for devices of other servers | Prevented. A gateway delivers a downlink only through an entry that names the sending server (Section 6.4). |
 | Choose a name whose hint equals that of another server | Possible with about 2^32 hash operations. The attacker receives sightings without location for the EIDs of the other server (Section 6.2). It cannot resolve them. |
 | Use gateways as storage | Limited by the cache shares (Sections 6.7, 7.5). |
-| Remove the claim permission of a device | Prevented. The permission is set at manufacture (Section 8.7). |
+| Remove the claim permission of a device | Prevented. The manufacturer sets the permission (Section 8.7). |
 
 **Compromise of keys:** A leaked context set exposes the traffic of that
 set until the next key update. A leaked static key of a device lets the
@@ -2467,9 +2546,10 @@ following:
   are pending.
 - A party that recorded a downlink request can send it to a device
   later. Only the target answers. The test works for 96 h after the
-  device processed the request (Section 5.4). For a request that the
-  device did not process, it works until the index leaves the window or
-  the device deletes the context set (Section 8.4).
+  device processed the request (Section 5.4). A request that the device
+  did not process has a longer time. For it, the test works until the
+  index leaves the window or the device deletes the context set
+  (Section 8.4).
 - A tag of a 6-byte EID (Profile L) allows a preimage search with about
   2^48 hash operations. Profile L is therefore not for products
   (Section 4.1).
@@ -2490,6 +2570,8 @@ reason to trust it. A server MUST limit the retention of sightings. A
 server SHOULD NOT store locations that the application does not need.
 Section 6.3 gives the rules for gateways. Section C.7 gives the rules
 for distances and positions.
+
+This section has open issues (Appendix D, D-31).
 
 
 ## 9. Parameters
@@ -2550,6 +2632,8 @@ storage times, not from measurements.
 | Change of server | 14 days | 8.6 |
 | Claim window | 120 s, 3 handshakes | 8.7 |
 
+This section has open issues (Appendix D, D-29).
+
 
 ## 10. IANA and Bluetooth SIG Considerations
 
@@ -2561,7 +2645,7 @@ open.
 | 16-bit service UUID for Profile S | Bluetooth SIG, member UUID | TBD. Needs a SIG member that owns the UUID. |
 | 128-bit service UUID `c616955a-b6d2-418a-b730-52c9e8818982` | none | In use for Profile L. No registration needed. |
 | 128-bit characteristic UUID `6618bec3-cc2b-4b70-a36a-a9809677fdec` | none | In use. No registration needed. |
-| Well-known URI suffix `courier` | Well-Known URIs [RFC8615] | TBD. Used for `http`, `https` and `coap` in this document. |
+| Well-known URI suffix `courier` | Well-Known URIs [RFC8615] | TBD. Used for `https` and `coap` in this document. |
 | EDHOC exporter label TBD1 | EDHOC Exporter Labels [RFC9528] | TBD. 32768 (private use) until assigned. |
 
 This document defines no CoAP option and no CoAP Content-Format. It asks
@@ -2572,75 +2656,106 @@ IANA and the Bluetooth SIG for no action at this time.
 
 ### 11.1. Normative References
 
+- **[RFC1034]** Mockapetris, P., "Domain names - concepts and
+  facilities", STD 13, RFC 1034, November 1987.
+- **[RFC1035]** Mockapetris, P., "Domain names - implementation and
+  specification", STD 13, RFC 1035, November 1987.
+- **[RFC2104]** Krawczyk, H., Bellare, M., and R. Canetti, "HMAC:
+  Keyed-Hashing for Message Authentication", RFC 2104, February 1997.
 - **[RFC2119]** Bradner, S., "Key words for use in RFCs to Indicate
-  Requirement Levels", BCP 14, RFC 2119.
+  Requirement Levels", BCP 14, RFC 2119, March 1997.
+- **[RFC5869]** Krawczyk, H. and P. Eronen, "HMAC-based
+  Extract-and-Expand Key Derivation Function (HKDF)", RFC 5869, May
+  2010.
 - **[RFC5890]** Klensin, J., "Internationalized Domain Names for
-  Applications (IDNA): Definitions and Document Framework", RFC 5890.
+  Applications (IDNA): Definitions and Document Framework", RFC 5890,
+  August 2010.
+- **[RFC6234]** Eastlake 3rd, D. and T. Hansen, "US Secure Hash
+  Algorithms (SHA and SHA-based HMAC and HKDF)", RFC 6234, May 2011.
+- **[RFC6890]** Cotton, M., Vegoda, L., Bonica, R., Ed., and B.
+  Haberman, "Special-Purpose IP Address Registries", BCP 153, RFC 6890,
+  April 2013.
 - **[RFC7252]** Shelby, Z., Hartke, K., and C. Bormann, "The Constrained
-  Application Protocol (CoAP)", RFC 7252.
+  Application Protocol (CoAP)", RFC 7252, June 2014.
 - **[RFC7959]** Bormann, C. and Z. Shelby, "Block-Wise Transfers in the
-  Constrained Application Protocol (CoAP)", RFC 7959.
+  Constrained Application Protocol (CoAP)", RFC 7959, August 2016.
 - **[RFC8174]** Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
-  2119 Key Words", BCP 14, RFC 8174.
+  2119 Key Words", BCP 14, RFC 8174, May 2017.
 - **[RFC8323]** Bormann, C., et al., "CoAP (Constrained Application
-  Protocol) over TCP, TLS, and WebSockets", RFC 8323. Only the message
-  format of Section 4.2 is used.
+  Protocol) over TCP, TLS, and WebSockets", RFC 8323, February 2018.
+  Only the message format of Section 4.2 is used.
+- **[RFC8392]** Jones, M., Wahlstroem, E., Erdtman, S., and H.
+  Tschofenig, "CBOR Web Token (CWT)", RFC 8392, May 2018.
 - **[RFC8610]** Birkholz, H., Vigano, C., and C. Bormann, "Concise Data
-  Definition Language (CDDL)", RFC 8610.
+  Definition Language (CDDL): A Notational Convention to Express Concise
+  Binary Object Representation (CBOR) and JSON Data Structures", RFC
+  8610, June 2019.
 - **[RFC8613]** Selander, G., Mattsson, J., Palombini, F., and L. Seitz,
   "Object Security for Constrained RESTful Environments (OSCORE)", RFC
-  8613.
+  8613, July 2019.
 - **[RFC8615]** Nottingham, M., "Well-Known Uniform Resource Identifiers
-  (URIs)", RFC 8615.
+  (URIs)", RFC 8615, May 2019.
 - **[RFC8949]** Bormann, C. and P. Hoffman, "Concise Binary Object
-  Representation (CBOR)", STD 94, RFC 8949.
+  Representation (CBOR)", STD 94, RFC 8949, December 2020.
+- **[RFC9052]** Schaad, J., "CBOR Object Signing and Encryption (COSE):
+  Structures and Process", STD 96, RFC 9052, August 2022.
 - **[RFC9053]** Schaad, J., "CBOR Object Signing and Encryption (COSE):
-  Initial Algorithms", RFC 9053.
+  Initial Algorithms", RFC 9053, August 2022.
 - **[RFC9110]** Fielding, R., Nottingham, M., and J. Reschke, "HTTP
-  Semantics", STD 97, RFC 9110.
-- **[RFC9175]** Amsüss, C., Preuß Mattsson, J., and G. Selander, "CoAP:
-  Echo, Request-Tag, and Token Processing", RFC 9175.
+  Semantics", STD 97, RFC 9110, June 2022.
+- **[RFC9112]** Fielding, R., Ed., Nottingham, M., Ed., and J. Reschke,
+  Ed., "HTTP/1.1", STD 99, RFC 9112, June 2022.
+- **[RFC9113]** Thomson, M., Ed. and C. Benfield, Ed., "HTTP/2", RFC
+  9113, June 2022.
+- **[RFC9175]** Amsüss, C., Preuß Mattsson, J., and G. Selander,
+  "Constrained Application Protocol (CoAP): Echo, Request-Tag, and Token
+  Processing", RFC 9175, February 2022.
 - **[RFC9525]** Saint-Andre, P. and R. Salz, "Service Identity in TLS",
-  RFC 9525.
+  RFC 9525, November 2023.
 - **[RFC9528]** Selander, G., Preuß Mattsson, J., and F. Palombini,
-  "Ephemeral Diffie-Hellman Over COSE (EDHOC)", RFC 9528.
+  "Ephemeral Diffie-Hellman Over COSE (EDHOC)", RFC 9528, March 2024.
 - **[RFC9668]** Palombini, F., et al., "Using Ephemeral Diffie-Hellman
   Over COSE (EDHOC) with the Constrained Application Protocol (CoAP) and
   Object Security for Constrained RESTful Environments (OSCORE)", RFC
-  9668.
+  9668, November 2024.
 - **[RFC9846]** Rescorla, E., "The Transport Layer Security (TLS)
   Protocol Version 1.3", RFC 9846, July 2026. Obsoletes RFC 8446.
 - **[BT-CORE]** Bluetooth SIG, "Bluetooth Core Specification
   Version 5.4", 31 January 2023. Courier uses only functions that exist
   since version 4.2.
-
-### 11.2. Informative References
-
-- **[RFC7641]** Hartke, K., "Observing Resources in the Constrained
-  Application Protocol (CoAP)", RFC 7641.
-- **[RFC9019]** Moran, B., et al., "A Firmware Update Architecture for
-  Internet of Things", RFC 9019.
-- **[RFC9124]** Moran, B., Tschofenig, H., and H. Birkholz, "A Manifest
-  Information Model for Firmware Updates in Internet of Things (IoT)
-  Devices", RFC 9124.
-- **[RFC9171]** Burleigh, S., Fall, K., and E. Birrane, "Bundle Protocol
-  Version 7", RFC 9171.
-- **[RFC9459]** Housley, R. and H. Tschofenig, "CBOR Object Signing and
-  Encryption (COSE): AES-CTR and AES-CBC", RFC 9459.
-- **[SUIT-MANIFEST]** Moran, B., et al., "A Concise Binary Object
-  Representation (CBOR)-based Serialization Format for the Software
-  Updates for Internet of Things (SUIT) Manifest",
-  draft-ietf-suit-manifest-38. In the RFC Editor queue, not published as
-  an RFC on 2026-12-23.
-- **[SUIT-MTI]** Moran, B., et al., "Mandatory-to-Implement Algorithms
-  for Authors and Recipients of SUIT Manifests", draft-ietf-suit-mti-23.
-  In the RFC Editor queue, not published as an RFC on 2026-12-23.
 - **[BT-CORE-6]** Bluetooth SIG, "Bluetooth Core Specification",
   Version 6.0 or later. Only Appendix C uses it, for Channel Sounding.
 - **[BT-RAS]** Bluetooth SIG, "Ranging Service", Version 1.0. Used in
   Appendix C.
 - **[BT-RAP]** Bluetooth SIG, "Ranging Profile", Version 1.0. Used in
   Appendix C.
+
+### 11.2. Informative References
+
+- **[RFC7641]** Hartke, K., "Observing Resources in the Constrained
+  Application Protocol (CoAP)", RFC 7641, September 2015.
+- **[RFC9019]** Moran, B., et al., "A Firmware Update Architecture for
+  Internet of Things", RFC 9019, May 2021.
+- **[RFC9124]** Moran, B., Tschofenig, H., and H. Birkholz, "A Manifest
+  Information Model for Firmware Updates in Internet of Things (IoT)
+  Devices", RFC 9124, January 2022.
+- **[RFC9171]** Burleigh, S., Fall, K., and E. Birrane, "Bundle Protocol
+  Version 7", RFC 9171, February 2022.
+- **[RFC9459]** Housley, R. and H. Tschofenig, "CBOR Object Signing and
+  Encryption (COSE): AES-CTR and AES-CBC", RFC 9459, September 2023.
+- **[SUIT-MANIFEST]** Moran, B., et al., "A Concise Binary Object
+  Representation (CBOR)-based Serialization Format for the Software
+  Updates for Internet of Things (SUIT) Manifest",
+  draft-ietf-suit-manifest-38. In the RFC Editor queue, not published as
+  an RFC on 2026-12-23.
+- **[RFC9864]** Jones, M.B. and O. Steele, "Fully-Specified Algorithms
+  for JSON Object Signing and Encryption (JOSE) and CBOR Object Signing
+  and Encryption (COSE)", RFC 9864, October 2025.
+- **[SUIT-MTI]** Moran, B., et al., "Cryptographic Algorithms for
+  Internet of Things (IoT) Devices", draft-ietf-suit-mti-23. In the RFC
+  Editor queue, not published as an RFC on 2026-12-23.
+- **[SUIT-ENC]** Tschofenig, H., et al., "Encrypted Payloads in SUIT
+  Manifests", draft-ietf-suit-firmware-encryption-26.
 - **[OMLOX]** PROFIBUS & PROFINET International, "omlox hub:
   Specification, API and Behavior".
 - **[RATIONALE]** "Courier Protocol: Rationale", file
@@ -2677,11 +2792,12 @@ Device  -- OSCORE: fw-status ---------------------->  Server
 ```
 
 **Manifest.** One component and one signature (COSE_Sign1). The digest
-is SHA-256 and the signature algorithm is ESP256, as in the profile
-`suit-sha256-esp256-ecdh-a128ctr` of [SUIT-MTI]. The manifest MUST
-contain vendor ID and class ID conditions. `suit-parameter-image-digest`
-and `suit-parameter-image-size` describe the plaintext image.
-`suit-parameter-fetch-arguments` carries the blob reference:
+is SHA-256 and the signature algorithm is ESP256 [RFC9864], as in the
+profile `suit-sha256-esp256-ecdh-a128ctr` of [SUIT-MTI]. The manifest
+MUST contain vendor ID and class ID conditions.
+`suit-parameter-image-digest` and `suit-parameter-image-size` describe
+the plaintext image. `suit-parameter-fetch-arguments` carries the blob
+reference:
 
 ```cddl
 courier-fetch-args = {    ; wrapped in a bstr, covered by the signature
@@ -2768,8 +2884,7 @@ message. A larger manifest uses block-wise transfer inside OSCORE.
 One content key per release, delivered to each device through OSCORE,
 keeps the blob identical for all devices and lets gateways store it. The
 key transport is specific to Courier. It is not the key distribution of
-the SUIT firmware encryption draft. A single extracted device reveals
-the image of that release.
+[SUIT-ENC]. A single extracted device reveals the image of that release.
 
 A gateway can withhold an update. The device cannot detect that. The
 server detects it from missing status messages.
@@ -2809,7 +2924,7 @@ Wake advertisement, 21 bytes:
 | Sync request, one sighting with RSSI and location | 34 |
 | Sync request, one uplink of 47 bytes | 68 |
 | Sync response, one result and one response downlink (15 bytes) with one tag, `wake` and key 5 | 61 |
-| Sync response, one downlink of 47 bytes with 26 tags (6 h) and `wake` | 297 |
+| Sync response, one downlink of 47 bytes with 27 tags (6 h) and `wake` | 306 |
 | Sync response, one downlink of 47 bytes with 98 tags (24 h) and `wake` | 947 |
 | BLOB-WANT for 32 units | 24 |
 
@@ -2834,7 +2949,7 @@ The `ctl-up` of 7 bytes has keys 1 and 2. Key 4 with the value 1152 adds
 4 bytes.
 
 A home record with a 100-byte name and two `CRED_R` values that carry
-100-byte subject names gives a downlink of 535 bytes. Section 5.1 limits
+100-byte subject names gives a downlink of 537 bytes. Section 5.1 limits
 a control request to the message limit of the device. A server uses
 short subject names in `CRED_R` to keep this limit.
 
@@ -2861,7 +2976,9 @@ uplink, i = 5:
   Sender Key of the server   5b6e020fbec34a4363f8e954fb407bdf
   Common IV                  26e72b2d06d2dfd2e53aec0612
 
-message_1 = 03 02 5820 000102...1f 00   (37 bytes, G_X = 00..1f, not a valid point)
+message_1 = 03 02 5820 000102...1f 00
+                (37 bytes, G_X = 00..1f, a value without a known
+                private key)
 EID_hs          0c0dc4386fcba54e
 ```
 
@@ -2889,7 +3006,7 @@ the core protocol. The support of this profile is OPTIONAL. A device, a
 gateway or a server that does not support it ignores its map keys
 (Section 2.4).
 
-### C.1. Evidence of the position
+### C.1. Evidence of the Position
 
 A gateway can report three kinds of evidence. Each one is OPTIONAL.
 
@@ -2909,7 +3026,7 @@ gateways with known positions. For a position in space, it needs the
 distances to at least four such gateways. A gateway that moves can take
 the place of several gateways if the device does not move.
 
-### C.2. New map keys
+### C.2. New Map Keys
 
 The keys use the range for extensions (Section 2.4).
 
@@ -2968,7 +3085,7 @@ is about 2 in free space and higher in buildings. Bodies, metal and the
 orientation of the device change the RSSI. A server SHOULD therefore use
 the estimate only to choose the nearest gateway or an area.
 
-### C.4. Order and consent of the device
+### C.4. Order and Consent of the Device
 
 Ranging costs energy and an additional pairing. It therefore needs the
 consent of the device and an order of the server:
@@ -2993,7 +3110,7 @@ A session that serves only for ranging does not return its token of the
 connection budget (Section 4.6). The budget therefore also limits the
 energy that ranging can use.
 
-### C.5. Encryption of the link
+### C.5. Encryption of the Link
 
 [BT-CORE-6] Vol 3 Part C Section 10.11 requires an encrypted link for
 Channel Sounding. A Courier session has no encrypted link. For ranging,
@@ -3030,16 +3147,17 @@ computes the distance. This document defines no algorithm.
    key 16. It does not try again in this session.
 6. The gateway sends the distance in the sighting of a sync. The
    sighting interval of Section 6.4 does not apply to this sync.
-   Section 6.3 permits no sighting for an EID with an uplink in the same
-   request, so the gateway then uses a second request. The `age` of the
-   sighting is the age of the measurement.
+   Section 6.3 omits the sighting of an EID with an uplink in the same
+   request, unless the sighting has a location. A sighting with key 16
+   and without a location therefore goes into a second request. The
+   `age` of the sighting is the age of the measurement.
 
-A device has one connection at a time and does not advertise during it.
+A device with one connection does not advertise during a session.
 Several gateways therefore measure one after the other. For a device
 that moves, the server MUST take the different `age` values into
 account.
 
-### C.7. Trust and privacy
+### C.7. Trust and Privacy
 
 - Distances and positions are untrusted statements of a gateway, like
   all other values of a sighting. The rule of Section 2.2 applies: a
@@ -3057,14 +3175,14 @@ account.
   or the operator of the site knows. The server MUST limit the retention
   of distances and positions like that of sightings (Section 8.9).
 
-### C.8. Position for other systems
+### C.8. Position for Other Systems
 
 `zone` names a coordinate system that the operator defines, for example
 one hall. The server computes the position of the device in this system.
 A server can give this position to other systems, for example to a hub
 for locating systems [OMLOX]. That interface is not part of Courier.
 
-### C.9. Values and sizes
+### C.9. Values and Sizes
 
 | Parameter | Value | Section |
 |-----------|-------|---------|
@@ -3081,7 +3199,7 @@ for locating systems [OMLOX]. That interface is not part of Courier.
 | The same with a distance and a position in zone `hall-3` | 45 |
 | Sync response, one ranging request with one tag | 19 |
 
-### C.10. State of this profile
+### C.10. State of This Profile
 
 Nothing of this profile is implemented or measured. These questions are
 open:
@@ -3091,3 +3209,51 @@ open:
 - If pairing and measurement complete within the time that a passing
   gateway is in range.
 - The energy per measurement, and the accuracy in halls with metal.
+
+
+## Appendix D. Open Issues
+
+This appendix is informative. It lists the points that this version of
+the document does not define. The author has not decided them. Entry D-1
+is the most urgent one. The entries D-2 to D-16 concern security. The
+entries D-17 to D-31 concern interoperability.
+
+The column "Present implementation" states what the implementation in
+the repository of this document does. It gives the gap number of the
+list in Section 9 of the file `ARCHITECTURE.md` of that repository. That
+behaviour is not normative. `ARCHITECTURE.md` lists further gaps of the
+same kind.
+
+| ID | Section | Question | Consequence | Present implementation |
+|----|---------|----------|-------------|------------------------|
+| D-1 | 4.1 | Which profile is mandatory before the Bluetooth SIG assigns the 16-bit UUID? The term "product" has no definition. | No profile is mandatory at this time. A device and a gateway of two implementers can have no profile in common. | The device software for Zephyr registers only Profile L. |
+| D-2 | 5.4, 8.3, 8.4 | Does a receiver accept a `message_3` or an OSCORE option that is not in the shortest encoding? | EDHOC does not authenticate the CBOR header of `message_3`. A gateway can encode a copy again. The copy verifies and has another `req-hash`. The server then discards the genuine copy in step 2 of Section 5.4. | The server accepts only the deterministic encoding of `message_3`. A receiver accepts only `09 00 kid` in a request and an empty option in a response (gaps 1, 2). |
+| D-3 | 8.3 | Is SHA-256(`message_1`) alone the key of a handshake session in the server? | A registered device can send the `message_1` of another device as its own key update. The other handshake then gets no `message_2` for up to 72 h. | The key is the kind of the handshake, the device for a key update, and SHA-256(`message_1`) (gap 48). |
+| D-4 | 5.5, 8.5 | How does the order rule for downlink requests apply across CUR and PREV? | Each context set has its own indexes. A request under PREV that a gateway held back can take effect after a newer request under CUR. | After the device processed a request under CUR, a new request under PREV gets 4.09 (gap 19). |
+| D-5 | 5.1, 8.5 | When does a server send the unprotected 4.01 response? | The second recovery condition depends on this response. An index that left the window and a lost context look the same to the server. | The server discards a processed index inside the window without a response. An index outside the window gets the 4.01 (gap 35). |
+| D-6 | 8.6 | Does a home record that names another binding of the device change the credentials of that binding? | The server of one binding can replace the pinned credentials of another binding. | The credentials of the other binding stay. The device continues with step 5 (gap 51). |
+| D-7 | 4.6 | Does a failed consent check for one name stop connections to all devices with the same hint? | A BLE node that presents a failing name with the hint of a genuine server stops the connections of this gateway to devices of that server. The time is 5 minutes to 24 h for each presentation. | The gateway follows the text (gap 47). |
+| D-8 | 8.2 | What does a device do with a `C_R` that does not have 4 bytes, and a receiver with a critical EAD item? Do the `kid_R` values of two `CRED_R` in one record differ? | A `C_R` equal to `C_I` gives both directions of the base context the same Sender ID. Two implementations can accept different messages. | The device discards a `message_2` whose `C_R` does not have 4 bytes. A receiver rejects a message with a critical EAD item (gaps 15, 50). |
+| D-9 | 6.1 | Does the address filter accept IPv6 addresses outside 2000::/3 and addresses in the NAT64 prefix? | The registries do not list all address space that is not globally reachable. A gateway can send requests to such an address. | The gateway refuses addresses outside 2000::/3. For 64:ff9b::/96 the embedded IPv4 address also passes the filter (gap 55). |
+| D-10 | 3.1 | Which test finds an IP address literal in a `server-name`? | Two implementations can accept different names. | A name whose last label has only digits is invalid, for all parties (gap 13). |
+| D-11 | 8.4 | How many indexes does the device reserve per write? | Each reboot skips the rest of a reservation. With 16 indexes per write, four reboots without a verified response use all 64 indexes above U. | The device reserves a third of the indexes that remain, at least 1 and at most 16 (gap 17). |
+| D-12 | 5.4, 8.5 | How does a device without a clock that survives a reboot measure the 96 h and the 30 days? | The retention times of responses and of PREV differ between implementations. | The device uses its time of operation from the EID counter. Time without power does not count (gap 18). |
+| D-13 | 3.3 | What does a device do after the loss of its stored counter value? | A device that starts at a lower counter value repeats EIDs. A party can then link the device across rotation periods. | The device does not start (gap 23). |
+| D-14 | 5.3, 8.4 | Does the limit of 4 downlink requests count the requests under PREV? | The server and the device can count different numbers of open requests after a key update. | The server counts across CUR and PREV. |
+| D-15 | 8.7 | When does a handshake of the claim count? Which `ctl-up` version does a claim use? Is an "empty `ctl-down`" an empty map or no payload? Does the window permit a second attempt after a wrong code? | A tool and a device of two implementers can fail to complete a claim. | A handshake counts from a verified `message_2`. The device sends version 0. An unusable record gives result 1 (gaps 27, 57). |
+| D-16 | 1.3, all | Which rules in the present tense are requirements, and of which level? Several key words have a subject that is not an implementation, or no bound that a test can check. | A reader cannot tell a requirement from a description in these places. Examples without a bound are the retention of sightings (Section 8.9) and the limits of the server (Section 6.6). | Not applicable. |
+| D-17 | 4.4 | How does the device know that an END of the gateway is void? | The answer depends on what the gateway received after it sent END. The device cannot see this order. The two sides can disagree about the end of the session. | The device treats an END of the gateway as void while one of its messages has neither ACK nor NACK (gap 54). |
+| D-18 | 4.4, 6.4 | Does the gateway hold its END back while a sync after status 2 is due? | For 2 s after status 2 no sync is outstanding. Rule 3 then lets the gateway send END, and the device disconnects before the further sync. | The gateway holds END back during the consent check, the collection time of 100 ms and the syncs after status 2 (gap 21). |
+| D-19 | 4.3, 4.4 | What is the effect of the second WAIT in a session, and of `seconds` of 0 or above 10? | The table of timeouts applies the extension once. Device and gateway can use different time limits. | The device accepts at most 2 WAIT frames, ignores 0 and counts values above 10 as 10 (gaps 12, 21). |
+| D-20 | 4.3 | What does a receiver do with bit 4 = 1 in a MSG header, a segment with another `num`, a segment without a first segment, a CTRL frame with a wrong length, and an uplink outside 4 to 1152 bytes? | Two implementations can discard different frames. A sender does not learn if the receiver took the message. | The receiver ignores bit 4 and extra bytes of a CTRL frame. It discards the incomplete message on another `num`. The gateway sends NACK with reason 1 for the uplink (gaps 8, 9, 11, 40). |
+| D-21 | 2.4, 4.2 | Does the gateway disconnect after an `info` with an unknown version or with malformed CBOR? | A gateway that stays connected uses connection time and the token of the device without a result. | Not recorded as a gap. |
+| D-22 | 4.3 | Do the NACK reasons 1 and 2 cause different reactions of the device? | The text gives both reasons the same effect. | The device treats all reasons alike (gap 22). |
+| D-23 | 6.4 | What is the retry time after status 1? What does a gateway do after 413 for a request with one item, with a downlink TTL above 86400 s, and with an interval of 0 in key 3? | Gateways of two implementers can load a server in different ways or lose an uplink. | The retry time is 60 s, doubling up to 1 h. The gateway keeps the item after 413, uses 86400 s for a larger TTL and at least 60 s for the interval (gaps 14, 30, 31, 34). |
+| D-24 | 6.3 | What are the least value of the downlink budget, the result of a response above the budget, the effect of `age` null on the tag formula, the ranges of RSSI and coordinates, and the rounding for "coarse"? | Servers and gateways of two implementers can drop different downlinks or sightings. | A budget below one message gets no downlink. The gateway drops downlinks above the budget. `age` null counts as 0. The server drops a value outside the range and keeps the sighting (gaps 37, 39, 43, 49). |
+| D-25 | 4.6 | What is the connection budget after a reboot? Does the hold-down apply to every EID of a session? | Devices differ in their protection against a drain of the battery. Gateways differ in the time before the next connection. | The budget starts full. The hold-down applies to all EIDs of the session (gaps 24, 32). |
+| D-26 | 4.5, 8.4 | Which state has an application uplink that waits without an index? | The uplink has no state in Section 4.5. Implementations can set `DATA_READY` for it or not. | The uplink does not count as QUEUED (gap 53). |
+| D-27 | 5.3 | Does the response to a downlink request stay in the uplink queue after an ACK? | The states of Section 4.5 fit requests only. Devices can offer such a response again or not. | Not recorded as a gap. |
+| D-28 | 7.3, 7.5 | What does the device do after BLOB-STATUS with state 2 or 3, and with an unknown state? | Devices can end the session or wait until a timeout. | The device ends the transfer for an unknown state like "not available" (gap 56). |
+| D-29 | 9 | Which parameters are constants that both sides share, and which are defaults? Section 9 does not list the wake limit of 6, the token lengths, the collection times of 100 ms and 2 s, the retry times and the cache shares. | A change of a shared constant, for example an index window or the limit of 98 tags, stops the communication between two implementations. | The constants of the crate `courier-core` equal Section 9. |
+| D-30 | 1.5 | How are `uint8(L)` and the string literals of the hash inputs encoded? The hint uses a separator of 0x00. The tag and `EID_hs` do not. | The test vectors of Appendix B fix the present encoding. The text alone does not. | The literals are ASCII without a terminator. `uint8(L)` is one byte. |
+| D-31 | 8.5, 8.9 | Does "RECOMMENDED" in the list of Section 8.5 apply to the 30 days or to the start of the key update? Section 8.9 permits a separate BLE address per entry. Sections 3.3 and 4.1 name one address. | Devices can differ in the interval of the key update and in the number of addresses. | The constant for the key update interval is 30 days. |

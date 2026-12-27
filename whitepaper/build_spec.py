@@ -88,7 +88,7 @@ nav_print = "".join(f'<a class="l{l}" href="#{i}">{t}</a>' for l, i, t in toc if
 version = dict(meta)
 if version.get("Status"):
     version["Status"] = version["Status"][0].upper() + version["Status"][1:]
-facts = "".join(f"<div><dt>{html.escape(k)}</dt><dd>{html.escape(v)}</dd></div>" for k, v in meta if k in ("Protocol version", "Intended status", "Date", "Author", "Licence"))
+facts = "".join(f"<div><dt>{html.escape(k)}</dt><dd>{html.escape(v)}</dd></div>" for k, v in meta if k in ("Protocol version", "Date", "Author", "Licence"))
 page = f'''<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Courier protocol specification</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@400&display=swap">
