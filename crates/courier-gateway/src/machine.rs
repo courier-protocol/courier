@@ -546,12 +546,12 @@ impl<R: RngCore> Gateway<R> {
     }
 
     /// Reception and location that a sighting of this EID carries to this server. The location of
-    /// an earlier reception goes only to a server that got none for this EID.
+    /// an earlier reception goes only to a server that got none for this EID since then.
     fn location_for(&self, eid: &Eid, name: &ServerName) -> Option<(Attached, Location)> {
         let h = self.heard.get(eid)?;
         let a = h
             .attached
-            .filter(|_| h.is_attached_to_last() || self.unlocated(eid, name))?;
+            .filter(|a| h.is_attached_to_last() || self.is_owed(eid, name, a.received))?;
         if !h.info_names.contains(name) {
             return None;
         }
@@ -559,19 +559,32 @@ impl<R: RngCore> Gateway<R> {
         Some((a, location))
     }
 
-    /// The server got no location for this EID yet, and a location can go to it.
+    /// The server got no location for this EID in the interval of key 3, and a location can go to
+    /// it.
     fn unlocated(&self, eid: &Eid, name: &ServerName) -> bool {
         self.precision(name) != Precision::None
             && self.servers.get(name).is_some_and(|s| {
-                !s.failed(self.now) && !s.sightings.get(eid).is_some_and(|x| x.located)
+                let last = s.sightings.get(eid).and_then(|x| x.located);
+                !s.failed(self.now) && last.is_none_or(|t| self.now.since(t) >= s.interval)
             })
     }
 
-    /// Makes the sighting of an EID due for each server that did not get its location yet.
+    /// As `unlocated`, for the location of this reception. The server does not get it twice.
+    fn is_owed(&self, eid: &Eid, name: &ServerName, received: Instant) -> bool {
+        let last = self
+            .servers
+            .get(name)
+            .and_then(|s| s.sightings.get(eid)?.located);
+        self.unlocated(eid, name) && last.is_none_or(|t| received > t)
+    }
+
+    /// Makes the sighting of an EID due for each server that did not get its location in the
+    /// interval.
     fn owe_location(&mut self, eid: &Eid, now: Instant, after: Duration) {
         let names = self.heard.get(eid).map(|h| h.info_names.clone());
         for name in names.unwrap_or_default() {
-            if self.unlocated(eid, &name) && self.location_for(eid, &name).is_some() {
+            let owed = |a: Attached| self.is_owed(eid, &name, a.received);
+            if self.location_for(eid, &name).is_some_and(|(a, _)| owed(a)) {
                 if let Some(s) = self.servers.get_mut(&name) {
                     s.sight_located(*eid, now.plus(after));
                 }
@@ -1392,7 +1405,7 @@ impl<R: RngCore> Gateway<R> {
             let location = self.location_for(eid, name);
             let (received, rssi) =
                 location.map_or((h.last_seen, h.rssi), |(a, _)| (a.received, a.rssi));
-            located.extend(location.map(|_| *eid));
+            located.extend(location.map(|(a, _)| (*eid, a.received)));
             // After the location of an earlier reception the server still needs the last one. The
             // interval then begins at the earlier reception.
             let last = received == h.last_seen;
@@ -1409,7 +1422,7 @@ impl<R: RngCore> Gateway<R> {
             Kind::Sync {
                 uplinks: uplinks.clone(),
                 sightings: sightings.clone(),
-                located: located.clone(),
+                located: located.iter().map(|(eid, _)| *eid).collect(),
                 budget,
             },
             now,
@@ -1431,8 +1444,8 @@ impl<R: RngCore> Gateway<R> {
         for (eid, at) in reported {
             s.reported(eid, at);
         }
-        for eid in &located {
-            s.sightings.entry(*eid).or_default().located = true;
+        for (eid, received) in located {
+            s.sightings.entry(eid).or_default().located = Some(received);
         }
         for m in &uplinks {
             let Some(u) = self.cache.uplink_mut(name, m) else {
@@ -1543,7 +1556,7 @@ impl<R: RngCore> Gateway<R> {
                 let x = s.sightings.entry(eid).or_default();
                 x.pending = Some(now);
                 x.solo |= solo;
-                x.located &= !located.contains(&eid);
+                x.located = x.located.filter(|_| !located.contains(&eid));
             }
         }
         if solo {

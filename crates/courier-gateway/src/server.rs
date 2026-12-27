@@ -24,8 +24,8 @@ pub(crate) struct SightingState {
     /// The sighting waits for a sync until this time.
     pub pending: Option<Instant>,
     pub solo: bool,
-    /// A sighting with location went to this server for this EID.
-    pub located: bool,
+    /// Reception of the last sighting with location that went to this server for this EID.
+    pub located: Option<Instant>,
 }
 
 pub(crate) struct Server {
@@ -171,7 +171,7 @@ impl Server {
         s.pending = Some(s.pending.map_or(due, |t| t.min(due)));
     }
     pub fn reported(&mut self, eid: Eid, now: Instant) {
-        let located = self.sightings.get(&eid).is_some_and(|s| s.located);
+        let located = self.sightings.get(&eid).and_then(|s| s.located);
         self.sightings.insert(
             eid,
             SightingState {

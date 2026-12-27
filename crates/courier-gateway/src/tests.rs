@@ -1804,6 +1804,60 @@ fn wants_position_only_when_a_location_is_owed() {
 }
 
 #[test]
+fn a_location_is_owed_again_after_the_interval_of_the_server() {
+    let there = Location {
+        lat: HERE.lat + 300,
+        ..HERE
+    };
+    let interval = SyncResponse {
+        sighting_interval: Some(180),
+        ..Default::default()
+    };
+    let mut r = Rig::with_config(phone(&[A]), &[A]);
+    let c = r.open(1, A, eid(1));
+    r.close(c);
+    r.ev(Event::Position(Some(fix(HERE, 0))));
+    let (id, body) = r.sync(A);
+    assert_eq!(body.sightings[0].location, Some(HERE));
+    r.ok(id, interval.clone());
+
+    // A session inside the interval asks for no position.
+    r.ms(120_000);
+    let c = r.open(1, A, eid(1));
+    r.close(c);
+    assert!(!r.g.wants_position(), "inside the interval");
+    r.net();
+
+    // After it the phone has no position. The old one does not go out again.
+    r.ms(61_000);
+    let c = r.open(1, A, eid(1));
+    r.close(c);
+    assert!(r.g.take_position_request(), "after the interval");
+    r.ms(3000);
+    for (id, q) in r.net() {
+        let NetRequest::Sync { body, .. } = q else {
+            panic!()
+        };
+        assert!(body.sightings.iter().all(|s| s.location.is_none()));
+        r.ok(id, interval.clone());
+    }
+
+    // The next session gives one, although a sighting without location went out just now.
+    r.ms(57_000);
+    let c = r.open(1, A, eid(1));
+    r.close(c);
+    assert!(r.g.take_position_request());
+    r.ev(Event::Position(Some(fix(there, 0))));
+    let (id, body) = r.sync(A);
+    assert_eq!(body.sightings[0].location, Some(there));
+    assert_eq!(body.sightings[0].age, Some(0));
+    r.ok(id, interval);
+    r.ms(10_000);
+    assert!(!r.g.wants_position());
+    assert_eq!(r.net(), []);
+}
+
+#[test]
 fn no_location_without_info() {
     let mut r = Rig::with_config(phone(&[A]), &[A]);
     r.hear(1, A, eid(1), IDLE);

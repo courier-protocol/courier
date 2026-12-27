@@ -1150,9 +1150,9 @@ A gateway sends a sync to a server in these cases:
   of this server. It repeats the sighting of the same EID only after
   the interval of key 3 of the response. A gateway at a fixed
   location SHOULD collect such sightings for up to 2 s.
-- It has a location for an EID that it reported to this server without a
-  location (Section 6.3). It sends this sighting once per EID. The
-  interval of key 3 does not apply to it.
+- It has a location for an EID, and it sent no location for this EID to
+  this server in the last interval of key 3 (Section 6.3). A sighting
+  without a location does not delay it.
 - The server announced a response (status 2, Section 6.4).
 - It comes online after it was offline.
 - It wants downlinks to carry before it goes offline.
@@ -1253,7 +1253,7 @@ position.
 A gateway can receive the EID again before the sync, for example while
 it is offline, and have no position for this later reception. It then
 MAY send the sighting of the last reception with a location, if the
-server got no location for this EID yet. The interval of key 3 begins at
+server did not get this location or a later one for this EID. The interval of key 3 begins at
 this reception, so that the server also gets the later one.
 
 A gateway on a personal device SHOULD measure its position at most once
