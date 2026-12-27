@@ -52,7 +52,9 @@ or forge a message, so you do not have to trust it.
 ## Quick start
 
 You do not need hardware for this procedure. You need Rust 1.88 or newer, a C
-compiler and libclang.
+compiler and libclang. The [releases](https://github.com/courier-protocol/courier/releases)
+contain the programs for Linux and macOS. With these programs you do not need a
+build: use `./courier-setup` in place of `cargo run -p courier-demo --bin courier-setup`.
 
 1. Get the code.
 
@@ -127,6 +129,8 @@ parts.
 | [Specification](spec.md) | The protocol, byte by byte |
 | [Rationale](docs/rationale.md) | Reasons for the design, drawbacks, alternatives and open questions |
 | [Architecture](ARCHITECTURE.md) | Crates and interfaces of the implementation |
+| [Changelog](CHANGELOG.md) | Changes of each version |
+| [Release](RELEASING.md) | Procedure of a release |
 
 ## Repository layout
 
@@ -155,6 +159,7 @@ parts.
 
 ```
 cargo test --workspace       # unit tests, scenarios, attacks, 32 random worlds
+scripts/ci.sh                # format, clippy, tests and the embedded build
 scripts/check-embedded.sh    # thumbv7em-none-eabihf, needs an ARM C compiler
 scripts/check-advisories.sh  # RustSec advisories, needs cargo-audit
 ```

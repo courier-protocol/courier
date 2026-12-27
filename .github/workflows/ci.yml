@@ -2,18 +2,54 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
+  # release.yml runs the same checks on the tag.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-checks-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  RUST: 1.100.1
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
+  # A change of documents only does not start the builds. spec.md is an input of the tests.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          code=true
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null &&
+              ! git diff --name-only "$BASE" HEAD | grep -qvE \
+                '^(docs|brand|whitepaper|\.github/assets)/|^(README|ARCHITECTURE|CHANGELOG|RELEASING|issues)\.md$'; then
+            code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        step: [lint, test, embedded, msrv]
+    name: ${{ matrix.step }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -21,16 +57,29 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -qy libclang-dev libdbus-1-dev pkg-config
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-  embedded:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: matrix.step == 'embedded'
+        run: sudo apt-get install -qy gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - run: |
+          rustup toolchain install "$RUST" --profile minimal -c clippy,rustfmt -t thumbv7em-none-eabihf
+          rustup default "$RUST"
+      # GitHub gives a cache of a pull request only to the same pull request.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          persist-credentials: false
-      - run: sudo apt-get update -q && sudo apt-get install -qy libclang-dev gcc-arm-none-eabi libnewlib-arm-none-eabi
-      - run: rustup target add thumbv7em-none-eabihf
-      - run: scripts/check-embedded.sh
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ matrix.step }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ matrix.step }}-${{ env.RUST }}-
+      - run: scripts/ci.sh ${{ matrix.step }}
+
+  # The one check that the branch main requires.
+  result:
+    if: always()
+    needs: [changes, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: test "$FAILED" = false
