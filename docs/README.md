@@ -35,7 +35,8 @@ subject. The [glossary](glossary.md) explains the terms that they use most.
 
 | Document | Content |
 |----------|---------|
-| [`spec.md`](../spec.md) | The protocol, byte by byte. In a case of doubt it decides. |
+| [`spec.md`](../spec.md) | The protocol, byte by byte, in the layout of an RFC. It is the only normative document. In a case of doubt it decides. |
+| [`rationale.md`](rationale.md) | Reasons for the design, drawbacks, alternatives and open questions. Not normative. |
 | [`ARCHITECTURE.md`](../ARCHITECTURE.md) | The Rust implementation: crates, interfaces, known gaps |
 | [`issues.md`](../issues.md) | Open issues of the specification, in section R |
 | [`zephyr.md`](zephyr.md) | Design of the Zephyr device software, a record of 2026-12-23. Its paths name files that are now in other repositories. Where its state differs from the pages above, the pages above are correct. |

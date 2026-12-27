@@ -125,13 +125,14 @@ parts.
 | [Limits](docs/limits.md) | Test results, missing parts and known problems |
 | [Glossary](docs/glossary.md) | Technical terms |
 | [Specification](spec.md) | The protocol, byte by byte |
+| [Rationale](docs/rationale.md) | Reasons for the design, drawbacks, alternatives and open questions |
 | [Architecture](ARCHITECTURE.md) | Crates and interfaces of the implementation |
 
 ## Repository layout
 
 | Path | Description |
 |------|-------------|
-| [`spec.md`](spec.md) | Protocol specification |
+| [`spec.md`](spec.md) | Protocol specification. It is the single source of truth for the protocol: where the code or another document differs, `spec.md` is correct. |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Crates, interfaces, dependencies, plan and scope of the implementation |
 | `crates/courier-core` | Byte layouts, CBOR messages, identifiers, constants (`no_std`) |
 | `crates/courier-security` | EDHOC and OSCORE layer on `lakers` and `liboscore` (`no_std`) |

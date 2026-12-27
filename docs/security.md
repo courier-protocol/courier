@@ -56,7 +56,7 @@ If a server has only a few devices, its name alone says much about them. The
 identifier of a device changes every 15 minutes, but there are exceptions.
 During a key exchange it can stay the same for up to 72 hours. A gateway that
 carries a request for later delivery can recognize the device for up to 24
-hours. The [specification](../spec.md#89-privacy) lists all cases.
+hours. The [specification](../spec.md#89-privacy-considerations) lists all cases.
 
 At present there is one limit more. The final format of the advertisement needs
 a number from the Bluetooth organization, which is not assigned. The software

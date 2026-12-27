@@ -229,7 +229,7 @@ If you want to build with your own tools, use
 
 [Firmware update in the Dovecave SDK](https://github.com/dovecave-io/dovecave-zephyr-sdk/blob/main/docs/firmware-update.md)
 describes the settings of a product. The exact format is in the
-[specification](../spec.md#appendix-a-firmware-update-profile-optional).
+[specification](../spec.md#appendix-a-firmware-update-profile).
 
 The update shows that Courier trusts neither the gateway nor, in this one point,
 the server. The next page puts all these borders together:

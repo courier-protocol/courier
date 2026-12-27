@@ -12,6 +12,11 @@ the current file. The table gives the status of each issue. Its section
 numbers refer to the current `spec.md`. Section R at the end lists the
 issues that remain.
 
+The edition of December 2026 gave `spec.md` the layout of an RFC. It
+kept the section numbers and changed no rule. The sections "Drawbacks",
+"Alternatives" and "Unresolved questions" are now in
+[`docs/rationale.md`](docs/rationale.md).
+
 - **Resolved:** the current spec contains a fix.
 - **Obsolete:** the design element with the defect no longer exists.
 - **Open:** the issue remains, completely or in part.
@@ -45,7 +50,7 @@ issues that remain.
 | D-02 | Resolved | 4.3, 5.1, 7 | Size limit, segmentation, blob transfer. |
 | D-03 | Obsolete | 5.3, 6.5 | |
 | D-04 | Resolved | 4.5 | Complete state tables. |
-| D-05 | Open | Drawbacks | Left open on purpose. Incentives are outside the protocol. |
+| D-05 | Open | `docs/rationale.md` 2 | Left open on purpose. Incentives are outside the protocol. |
 | D-06 | Resolved | 6.5 | Relay between gateways is excluded. |
 | E-01 | Obsolete | 2.1 | Section rewritten. |
 | E-02 | Obsolete | 5.2 | Section rewritten. |
@@ -76,7 +81,7 @@ issues that remain.
 | N-19 | Obsolete | 3.1 | No URI on the BLE hop. |
 | N-20 | Resolved | 4.6 | |
 | N-21 | Resolved | 6.3, 8.9 | |
-| N-22 | Resolved | Alternatives | |
+| N-22 | Resolved | `docs/rationale.md` 3 | |
 | N-23 | Resolved | 11 | |
 
 ## Design assumptions
@@ -884,7 +889,7 @@ Proposal: Evaluate for a later version.
 
 ### R-10 No implementation and no measurement (P1)
 
-Location: §9, Drawbacks, Unresolved questions.
+Location: §9, and Sections 2 and 4 of `docs/rationale.md`.
 
 All timers, limits and windows are derived from assumptions. Open tests:
 background scanning on iOS and Android, GATT discovery time, loss of

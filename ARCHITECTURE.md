@@ -2,7 +2,8 @@
 
 This document describes the Rust implementation of `spec.md` (protocol
 version 1, revision of 2026-12-23). Section numbers without a document
-name refer to `spec.md`.
+name refer to `spec.md`. The edition of December 2026 gave `spec.md` the
+layout of an RFC. It kept the section numbers and changed no rule.
 
 The implementation is experimental and not reviewed. Sections 5.4, 8.3
 and 8.4 define security mechanisms without cryptographic review
@@ -664,7 +665,9 @@ Sweep after the review step (`target/sim/release/examples/sweep 60 <seed>`):
 
 Each gap is marked with `SPEC-GAP:` in the code where code exists. The
 implementation takes the smallest safe interpretation. `spec.md` is
-unchanged. The last column proposes a change of `spec.md` for the author.
+unchanged in these points. The last column proposes a change of `spec.md`
+for the author. Quotations in the table have the wording of the revision
+of 2026-12-23.
 
 Gaps that need a decision of the author, because the code follows a text
 with a known weakness or because two safe readings exist: 26, 28, 35, 46,
