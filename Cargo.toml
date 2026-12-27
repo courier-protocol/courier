@@ -50,15 +50,15 @@ courier-suit = { path = "crates/courier-suit", default-features = false }
 courier-seal = { path = "crates/courier-seal", default-features = false }
 
 # no_std, used on the device
-sha2 = { version = "0.10", default-features = false }
-hmac = { version = "0.12", default-features = false }
-hkdf = { version = "0.12", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+hmac = { version = "0.13", default-features = false }
+hkdf = { version = "0.13", default-features = false }
 subtle = { version = "2.6", default-features = false }
 zeroize = { version = "1.8", default-features = false }
 heapless = "0.9"
 minicbor = { version = "2.3", default-features = false }
 rand_core = { version = "0.6.4", default-features = false }
-p256 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdh"] }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
 
 # Content seal (RFC 9180). Releases before 0.14 need a heap through the default features of
 # `aes-gcm`. This release brings a second release of `p256` into the tree.
@@ -80,12 +80,12 @@ lakers-crypto-rustcrypto = "=0.8.0"
 liboscore = "0.2.7"
 liboscore-msgbackend = "0.2.7"
 coap-message = "0.3.7"
-coap-message-implementations = "0.1.11"
+coap-message-implementations = "0.2.0"
 
 # std side
 thiserror = "2"
 log = "0.4"
-rand_chacha = "0.3"
+rand_chacha = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
 axum = "0.8"
@@ -111,10 +111,10 @@ hex = "0.4"
 # valid maps that use `* ext-key => any`.
 cddl-cat = { version = "0.7.1", default-features = false, features = ["ciborium"] }
 
-ccm = "0.5"
-aes = "0.8"
+ccm = "0.6"
+aes = "0.9"
 # Image encryption (A128CTR) of the simulated firmware update.
-ctr = "0.9"
+ctr = "0.10"
 
 # lakers-shared 0.8.0 has integer arithmetic in its CBOR decoder that overflows on input of an
 # unauthenticated peer (decoder of plaintext_2). With overflow checks the device panics; without
