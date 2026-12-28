@@ -1,0 +1,133 @@
+/* The page of the specification: a book page on black. */
+@font-face { font-family: "IBM Plex Sans"; font-weight: 100 700; font-display: swap; src: url("fonts/plex-sans-var-latin1.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url("fonts/plex-mono-regular-latin1.woff2") format("woff2"); }
+:root { color-scheme: dark; --text: #f1efe9; --quiet: #a6a49d; --rule: #2b2f30; --control: #747b7c; --raised: #1c2223; --accent: #23cdcf; --bad: #ff9c8f; --sans: "IBM Plex Sans", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace; }
+*, ::before, ::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: #000; color: #e9e4da; font: 400 15px/1.5 var(--sans); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { display: flex; align-items: flex-start; }
+.sheet { flex: 1 1 0; min-width: 0; padding: 40px 24px 140px; font: 400 19px/1.62 "Libron", Georgia, serif; }
+.top { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: center; padding: 14px 24px; font-size: 15px; }
+.top a, footer a, .record a { color: inherit; text-decoration-color: #6b7071; text-underline-offset: 3px; }
+.top a { text-decoration: none; color: var(--quiet); }
+.top a:hover { color: var(--text); text-decoration: underline; }
+.top .home { margin-right: auto; color: var(--text); font-weight: 500; }
+footer { padding: 24px; border-top: 1px solid var(--rule); color: var(--quiet); font-size: 14px; }
+.skip { position: absolute; left: -999px; } .skip:focus { left: 16px; top: 8px; z-index: 9; padding: 8px 12px; background: var(--raised); color: var(--text); }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.button { display: inline-flex; align-items: center; min-height: 40px; padding: 0 18px; border: 1px solid var(--control); border-radius: 999px; background: var(--raised); color: var(--text); font: 450 15px/1 var(--sans); text-decoration: none; cursor: pointer; }
+.button.small { min-height: 32px; padding: 0 13px; font-size: 14px; }
+.button:hover { border-color: var(--text); }
+.button.primary { border-color: var(--accent); background: var(--accent); color: #04191a; }
+.button:disabled { opacity: .6; cursor: progress; }
+input, textarea, select { min-height: 34px; padding: 6px 10px; border: 1px solid var(--control); border-radius: 8px; background: #0a0d0e; color: var(--text); font: 400 15px/1.4 var(--sans); }
+
+/* The versions at the top, as a reader knows them from the drafts of the IETF. */
+.record { display: grid; gap: 14px; max-width: 760px; margin: 0 auto 72px; padding: 18px 0; border-block: 1px solid var(--rule); color: var(--quiet); font: 400 15px/1.5 var(--sans); }
+.record h1 { margin: 0; color: var(--text); font: 450 28px/1.3 var(--sans); }
+.record p { margin: 0; }
+.record a.button { color: var(--text); }
+.record .old { padding: 10px 14px; border: 1px solid var(--accent); border-radius: 8px; color: var(--text); }
+.record .old[hidden] { display: none; }
+.versions { display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: baseline; font-family: var(--mono); font-size: 14px; }
+.versions span { margin-right: 6px; font-family: var(--sans); font-size: 15px; }
+.versions a { padding: 2px 4px; }
+.versions a[aria-current] { border-radius: 4px; background: var(--accent); color: #04191a; text-decoration: none; }
+.versions p { flex: 1 0 100%; font-family: var(--sans); font-size: 15px; }
+.record dl { display: grid; gap: 3px; margin: 0; }
+.record dl div { display: grid; grid-template-columns: 90px 1fr; }
+.record dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.compare { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.compare label { display: inline-flex; gap: 8px; align-items: center; }
+.record summary { cursor: pointer; }
+.record .wide { max-height: 420px; margin-top: 10px; overflow: auto; }
+.record table { width: 100%; border-collapse: collapse; }
+.record :is(th, td) { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.record th { font-weight: 500; } .record td:nth-child(3) { color: var(--text); } .record td:nth-child(2) { white-space: nowrap; }
+.record td span { padding: 1px 7px; border: 1px solid var(--control); border-radius: 99px; color: var(--quiet); font-size: 13px; }
+.changes ins { background: #0b4a4d; color: #fff; text-decoration: none; }
+.changes del { background: #4d1a14; color: #ffc9c1; }
+.changes h2:first-child { margin-top: 0; }
+@media (max-width: 800px) { .sheet { padding: 24px 20px 90px; font-size: 18px; line-height: 1.58; } .record { margin-bottom: 48px; } .top { padding-inline: 20px; } }
+@media (max-width: 1250px) and (min-width: 801px) { .comments.comments { flex-basis: 340px; } }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: auto; } }
+
+/* --- Specification of Courier: a book page on black ------------------------------------- */
+@font-face { font-family: "Libron"; font-weight: 400; font-display: swap; src: url("fonts/Libron-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Libron"; font-weight: 700; font-display: swap; src: url("fonts/Libron-Bold.woff2") format("woff2"); }
+@font-face { font-family: "Libron"; font-weight: 400; font-style: italic; font-display: swap; src: url("fonts/Libron-Italic.woff2") format("woff2"); }
+.rfc { outline: 0; }
+.rfc > * { width: 100%; max-width: 760px; margin-inline: auto; text-align: left; }
+.rfc :is(p, li, td) { max-width: 760px; color: inherit; font-size: inherit; line-height: inherit; }
+.rfc > :is(p, ul, ol, blockquote) { margin-block: 0 1.05em; }
+.rfc :is(h2, h3, h4, h5, h6) { color: #fff; font-family: "Libron", Georgia, serif; font-weight: 700; letter-spacing: 0; text-wrap: balance; scroll-margin-top: 24px; }
+.rfc h2 { margin-block: 3.2em 0.9em; font-size: 27px; line-height: 1.3; }
+.rfc h1 { margin-block: 0 1.2em; font-size: clamp(34px, 5vw, 52px); line-height: 1.12; }
+.rfc h3 { margin-block: 2.6em 0.7em; font-size: 24px; line-height: 1.35; }
+.rfc :is(h4, h5, h6) { margin-block: 2em 0.6em; font-size: 20px; line-height: 1.4; }
+.rfc :is(ul, ol) { padding-left: 1.5em; }
+.rfc li { margin-block: 0.35em; }
+.rfc li > :is(ul, ol, p) { margin-block: 0.5em; }
+.rfc strong { color: #fff; font-weight: 700; }
+/* The keywords of BCP 14. */
+.rfc b { color: #fff; font-weight: 700; font-size: 0.88em; letter-spacing: 0.03em; }
+.rfc a { color: inherit; text-decoration-color: #7d766a; text-underline-offset: 3px; }
+.rfc a:hover { text-decoration-color: currentColor; }
+.rfc code { font-size: 0.82em; overflow-wrap: anywhere; }
+.rfc pre { max-width: 100%; width: 760px; margin-block: 1.6em; padding: 0; overflow-x: auto; background: none; border: 0; color: #d3ccbf; font: 400 15px/1.45 var(--mono); }
+.rfc pre code { font: inherit; overflow-wrap: normal; white-space: pre; }
+.rfc .wide { max-width: 860px; margin-block: 1.6em; overflow-x: auto; }
+.rfc table { width: 100%; border-collapse: collapse; font-size: 16px; line-height: 1.45; }
+.rfc :is(th, td) { padding: 8px 18px 8px 0; border-bottom: 1px solid #2c2822; text-align: left; vertical-align: top; }
+.rfc th { color: #fff; font-weight: 700; border-color: #5f584d; }
+.rfc blockquote { padding-left: 1.2em; border-left: 2px solid #5f584d; }
+@media (max-width: 760px) {
+  .rfc pre { font-size: 12.5px; }
+}
+@media print { .rfc { background: none; color: #000; } .rfc :is(h2, h3, h4, h5, h6, b, strong, th, pre) { color: #000; } }
+
+/* Comments beside the specification (page.js). */
+.comments[hidden], .comments-open[hidden], .comments-mark[hidden] { display: none; }
+.comments { flex: 0 0 400px; position: sticky; top: 0; align-self: start; display: grid; align-content: start; gap: 14px; height: 100vh; height: 100dvh; min-width: 0; padding: 20px 16px 90px; overflow-y: auto; overscroll-behavior: contain; background: #111516; color: var(--text); font: 400 15px/1.5 var(--sans); text-align: left; }
+.comments :is(p, li, h2, label, summary) { max-width: none; margin: 0; font-size: 15px; line-height: 1.5; letter-spacing: 0; }
+.comments-top { display: flex; gap: 6px; align-items: center; }
+.comments .comments-top h2 { flex: 1; font-size: 19px; font-weight: 450; }
+.comments :is(.comments-about, .comments-connect p) { color: var(--quiet); font-size: 14px; }
+.comments a { color: inherit; text-underline-offset: 3px; }
+.comments-connect { padding: 10px 14px; border-radius: 10px; background: var(--raised); }
+.comments-connect summary { cursor: pointer; }
+.comments-connect :is(form, [data-on]):not([hidden]) { display: grid; gap: 10px; justify-items: start; padding-top: 10px; }
+.comments-connect ol { display: grid; gap: 4px; margin: 0; padding-left: 1.3em; }
+.comments :is(input, textarea, select) { font: 400 15px/1.45 var(--sans); }
+.comments :is(input, textarea) { width: 100%; }
+.comments textarea { resize: vertical; }
+.comments-filter { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.comments select { min-width: 0; width: 100%; }
+.comments-status:empty { display: none; }
+.comments-status.bad { color: var(--bad); }
+.notes { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.note { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid transparent; border-radius: 10px; background: var(--raised); }
+.note.current { border-color: var(--accent); }
+.note-quote { display: grid; gap: 3px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.note-quote { cursor: pointer; }
+.note-quote q { font: 400 16px/1.4 "Libron", Georgia, serif; overflow-wrap: anywhere; }
+.note-place, .note-by span, .note-by a, .comments .note-lost, .note-empty { color: var(--quiet); font-size: 13px; }
+.note-entry { display: grid; gap: 3px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.note-by { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.note-by strong { font-weight: 500; }
+.note-by .note-agent { color: var(--accent); font-family: var(--mono); font-size: 14px; }
+.note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.note-actions select { flex: 1 1 140px; }
+.note-form { display: grid; gap: 8px; }
+.comments-open { position: fixed; right: 16px; bottom: 16px; z-index: 5; }
+.comments-mark { position: fixed; z-index: 6; }
+::highlight(spec-note) { background-color: #0b4a4d; }
+::highlight(spec-note-current) { background-color: #23cdcf; color: #04191a; }
+@media (max-width: 800px) {
+  .comments { position: fixed; inset: auto 0 0; flex: none; z-index: 4; height: 62vh; height: 62dvh; border-radius: 14px 14px 0 0; box-shadow: 0 -1px 0 var(--rule); }
+  .comments :is(input, textarea, select) { font-size: 16px; }
+}
+@media (pointer: coarse) { .comments-mark { left: 16px; bottom: 16px; } }
+@media print { .comments, .comments-open, .comments-mark { display: none; } }
