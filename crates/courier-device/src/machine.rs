@@ -1,7 +1,7 @@
 //! The state machine behind [`crate::Device`]: time, restore, sessions, advertising and
 //! deadlines. The handshake, the downlinks and the local claim are in their own modules.
 
-use crate::binding::{ctx_base, load_record, Binding, Handshaking, Meta};
+use crate::binding::{ctx_base, load_record, Binding, Handshaking, Meta, Recovered};
 use crate::budget::Budget;
 use crate::claim::Claim;
 use crate::queue::{
@@ -304,7 +304,9 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
                         self.new_contexts(b)?
                     }
                 };
-                self.bindings[b] = Some(Binding::new(home, meta, ctx));
+                let mut binding = Binding::new(home, meta, ctx);
+                binding.recovered = Recovered::load(b, &mut self.storage);
+                self.bindings[b] = Some(binding);
             }
         }
 
@@ -478,6 +480,7 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
             self.queue.purge(s, &mut self.storage).map_err(|_| ())?;
         }
         for b in 1..limits::BINDINGS {
+            Recovered::remove(b, &mut self.storage).map_err(|_| ())?;
             DeviceContexts::delete(ctx_base(b), &mut self.storage).map_err(|_| ())?;
             Handshaking::remove(b, &mut self.storage);
         }
@@ -543,6 +546,7 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
             }
         }
         Handshaking::remove(b, &mut self.storage);
+        let _ = Recovered::remove(b, &mut self.storage);
         let _ = DeviceContexts::delete(ctx_base(b), &mut self.storage);
         if let Some(s) = self.session.as_mut() {
             s.forget_binding(b as u8);
@@ -673,14 +677,18 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
                 _ => false,
             };
             if left_window || (u.kind != Kind::Handshake && op.reached(u.expires)) {
-                if let Some(u) = self
-                    .queue
-                    .remove(s, &mut self.storage)
-                    .filter(|u| u.kind == Kind::App)
-                {
-                    app.uplink_done(UplinkId(u.uid), UplinkResult::Expired);
-                }
+                self.expire_uplink(s, app);
             }
+        }
+    }
+
+    pub fn expire_uplink<A: Application>(&mut self, slot: usize, app: &mut A) {
+        if let Some(u) = self
+            .queue
+            .remove(slot, &mut self.storage)
+            .filter(|u| u.kind == Kind::App)
+        {
+            app.uplink_done(UplinkId(u.uid), UplinkResult::Expired);
         }
     }
 

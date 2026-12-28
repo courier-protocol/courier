@@ -3,11 +3,13 @@
 use crate::echo::EchoStore;
 use crate::queue::{time_at, u32_at};
 use courier_core::cbor::HomeRecord;
+use courier_core::consts::KID_LEN;
 use courier_core::ids::Eid;
 use courier_core::io::{Area, Storage, StorageKey};
 use courier_core::time::Instant;
 use courier_security::device::{DeviceContexts, STORAGE_IDS};
 use courier_security::edhoc::InitiatorSession;
+use courier_security::{Direction, SetId};
 use zeroize::Zeroize;
 
 /// First record identifier of the context sets of a binding.
@@ -173,6 +175,8 @@ pub(crate) struct Binding {
     pub echo: EchoStore,
     /// A 4.01 arrived while the conditions of Section 8.5 were true.
     pub recover: bool,
+    /// The last recovery. It counts while its context set is CUR.
+    pub recovered: Option<Recovered>,
     /// A control request is due and could not be stored.
     pub control_missing: bool,
     /// No key update before this time of operation, after the server refused one.
@@ -191,7 +195,62 @@ pub(crate) fn binding_key(binding: usize) -> StorageKey {
     }
 }
 
+/// The area also holds the binding records from 0 and the claim intent at 0x100.
+const RECOVERED_IDS: u32 = 0x200;
+
+/// CUR of a binding came from a recovery, not from a key update (Section 8.5). The value is the
+/// first uplink `kid` of CUR, which no other context set has. So a record that an older firmware
+/// left behind matches nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Recovered([u8; KID_LEN]);
+
+impl Recovered {
+    fn of(ctx: &DeviceContexts) -> Option<Self> {
+        let cur = ctx.current_keys()?;
+        Some(Recovered(cur.kid(Direction::Uplink, 0)))
+    }
+
+    /// A record of its own, so that a firmware without this rule still reads the binding record.
+    fn key(binding: usize) -> StorageKey {
+        StorageKey {
+            area: Area::Binding,
+            id: RECOVERED_IDS + binding as u32,
+        }
+    }
+
+    pub fn load<S: Storage>(binding: usize, storage: &mut S) -> Option<Self> {
+        let mut b = [0u8; KID_LEN];
+        let n = storage.load(Self::key(binding), &mut b).ok()??;
+        (n == KID_LEN).then_some(Recovered(b))
+    }
+
+    pub fn remove<S: Storage>(binding: usize, storage: &mut S) -> Result<(), S::Error> {
+        let mut b = [0u8; KID_LEN];
+        match storage.load(Self::key(binding), &mut b) {
+            Ok(None) => Ok(()),
+            _ => storage.remove(Self::key(binding)),
+        }
+    }
+}
+
 impl Binding {
+    /// A recovery replaced the set `id`, and the server confirmed CUR: the device makes a set CUR
+    /// only after it verified the response to the combined request. A 4.01 for an uplink under
+    /// `id` is then final (Section 8.5).
+    pub fn is_lost(&self, id: SetId) -> bool {
+        self.ctx.previous() == Some(id)
+            && self.recovered.is_some()
+            && self.recovered == Recovered::of(&self.ctx)
+    }
+
+    /// CUR is the result of a recovery. If the write is lost, a 4.01 ends no uplink after a reboot.
+    pub fn set_recovered<S: Storage>(&mut self, binding: usize, storage: &mut S) {
+        self.recovered = Recovered::of(&self.ctx);
+        if let Some(r) = &self.recovered {
+            let _ = storage.store(Recovered::key(binding), &r.0);
+        }
+    }
+
     pub fn new(home: HomeRecord, meta: Meta, ctx: DeviceContexts) -> Self {
         Binding {
             home,
@@ -200,6 +259,7 @@ impl Binding {
             hs: None,
             echo: EchoStore::default(),
             recover: false,
+            recovered: None,
             control_missing: false,
             no_key_update_until: Instant::ZERO,
             stored_verified: meta.last_verified,

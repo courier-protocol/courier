@@ -107,6 +107,16 @@ pub trait Store {
     type Tx: ?Sized;
     fn load(&mut self) -> Result<Vec<(Key, Value)>, StoreError>;
     fn commit(&mut self, ops: &[Op]) -> Result<(), StoreError>;
+    /// False if another instance may have changed a record since the last [`Self::load`] of this
+    /// one. The server then loads its state again.
+    ///
+    /// The server asks at most once per sync, before it answers an uplink with an unknown context
+    /// with an unprotected 4.01. After a recovery this answer ends an uplink of the device. An
+    /// instance with an old state MUST NOT give it (Section 8.5). So the function reads a value
+    /// that every other writer changes, for example an epoch or a counter. If the store cannot
+    /// know this, only one instance may run, or
+    /// [`Config::unknown_context_hint`](crate::Config::unknown_context_hint) is false.
+    fn is_current(&mut self) -> Result<bool, StoreError>;
     /// Opens a transaction, calls `body` once, applies the returned steps as [`Self::commit`]
     /// does, and makes all of it durable.
     ///
@@ -155,6 +165,11 @@ impl std::fmt::Debug for MemoryStore {
 
 impl Store for MemoryStore {
     type Tx = ();
+
+    /// Nobody else has access to the memory.
+    fn is_current(&mut self) -> Result<bool, StoreError> {
+        Ok(true)
+    }
 
     fn transact<T>(&mut self, body: &mut Body<'_, (), T>) -> Result<T, StoreError> {
         let (ops, result) = body(&mut ())?;
@@ -302,6 +317,18 @@ impl<S: Store> Db<S> {
         }
     }
 
+    /// Asks the store if the memory is the present state. If not, or after an error, the memory
+    /// counts as stale.
+    pub fn is_current(&mut self) -> bool {
+        match self.store.is_current() {
+            Ok(true) => return true,
+            Ok(false) => log::warn!("another instance changed the store"),
+            Err(e) => log::error!("store: {e}"),
+        }
+        self.stale = true;
+        false
+    }
+
     pub fn reload(&mut self) -> Result<Vec<(Key, Value)>, DbFailed> {
         let records = self.store.load().map_err(|e| {
             log::error!("store: {e}");
@@ -375,6 +402,9 @@ mod tests {
     struct Flaky(MemoryStore, bool);
     impl Store for Flaky {
         type Tx = ();
+        fn is_current(&mut self) -> Result<bool, StoreError> {
+            Ok(true)
+        }
         fn transact<T>(&mut self, body: &mut Body<'_, (), T>) -> Result<T, StoreError> {
             let (ops, result) = body(&mut ())?;
             self.commit(&ops).map(|()| result)

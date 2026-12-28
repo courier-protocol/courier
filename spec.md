@@ -953,7 +953,7 @@ Each uplink in the device has one of these states:
 | QUEUED | The uplink waits for a gateway. |
 | HANDED-OFF | The device offered the uplink in a session. The re-offer timer runs. |
 | DONE | The uplink is complete and deleted. |
-| EXPIRED | The lifetime ended before the uplink was complete. The device deletes the uplink and informs the application. |
+| EXPIRED | The lifetime ended before the uplink was complete, or the server cannot read the uplink any more. The device deletes the uplink and informs the application. |
 
 | From | Event | To |
 |------|-------|----|
@@ -964,6 +964,7 @@ Each uplink in the device has one of these states:
 | QUEUED, HANDED-OFF | The device verifies the OSCORE response | DONE |
 | QUEUED, HANDED-OFF | Only for `message_1` of an unprotected handshake: the device verifies `message_2` and stores the combined request (Section 8.3) | DONE |
 | QUEUED, HANDED-OFF | Lifetime ends, or the index leaves the window (Section 8.4) | EXPIRED |
+| QUEUED, HANDED-OFF | The server lost the context set of the uplink, under the conditions of Section 8.5 | EXPIRED |
 
 An uplink leaves QUEUED after every session in which the device offered
 it. A gateway that takes no uplinks therefore cannot keep the device in
@@ -1126,7 +1127,8 @@ protect, with two exceptions:
   The device verifies it with EDHOC (Section 8.3). A verified
   `message_2` completes the `message_1` uplink.
 - A 4.01 response that matches a HANDED-OFF or QUEUED uplink by its
-  token. It is only a hint for recovery (Section 8.5).
+  token. It is only a hint for recovery, except for an uplink under a
+  context set that a recovery replaced (Section 8.5).
 
 No other unprotected message changes the state of an uplink, a context
 or a binding. This includes EDHOC error messages.
@@ -2367,7 +2369,12 @@ holds a context the server lost starts an unprotected handshake
   verified no response on this binding in the last 24 h.
 
 [RFC8613] Section 8.2 lets a server send the 4.01 response when it finds
-no context.
+no context. A server MUST NOT send an unprotected 4.01 response for an
+unknown context if it is not sure that its state is the present one. An
+example is a second instance of the server that loaded its state before
+another instance changed it. Such an instance checks its state first, or
+it sends no 4.01 response. Without this rule a device can end an uplink
+that the server processed.
 
 The device starts at most one recovery handshake per 24 h.
 
@@ -2377,6 +2384,35 @@ that still holds the context reach the device. The entry with `EID_hs`
 carries the handshake messages. When the device verifies the response to
 the combined request, the new context set becomes CUR and the old CUR
 becomes PREV.
+
+**Uplinks under a lost context.** After a recovery the queue of the
+device can hold uplinks that the old context protects. A server that
+lost this context can never read them. The device MUST change such an
+uplink to EXPIRED when it receives an unprotected 4.01 response to this
+uplink and all of these conditions are true:
+
+- The uplink is protected under PREV.
+- CUR replaced PREV in a recovery, not in a key update.
+- The device verified a message of the server under CUR. The response to
+  the combined request is such a message.
+
+The device MUST keep the information about the second condition over a
+restart. A verified response under PREV completes its own uplink and has
+no effect on the others: a gateway can deliver it after the server lost
+the context.
+
+The rule applies to uplinks of every kind. The application learns the
+end of its uplinks. The device creates a control request under CUR when
+Section 5.6 asks for one, and it sends a firmware status that got no
+response again under CUR.
+
+In every other case a 4.01 response MUST NOT change the state of an
+uplink. The device MUST NOT protect the content of the expired uplink
+again by itself, because the server can have processed the uplink before
+it lost the context. The application decides if it sends the content
+again. A message that the application sends again MUST contain a value
+by which the server application finds duplicates, if a second processing
+does harm.
 
 A gateway that is the only contact of a device for 24 h can cause a
 recovery with a forged 4.01. The device then shows a constant `EID_hs`
@@ -2514,6 +2550,7 @@ had no external cryptographic review (Section 2.3).
 | Use up the copies for offline gateways | Limited to 2 of 8 copies per source prefix. An attacker with four prefixes can take all copies of a message for 6 h. The online path is not affected (Section 6.6). |
 | Evict pending handshake sessions in the server | Possible for an attacker with many addresses or in the same address prefix. The device can start again after 24 h and 3 offers of the combined request (Section 8.3). |
 | Start a recovery with a forged 4.01 | Possible only if the device verified no response for 24 h. The device then shows `EID_hs` for at most 72 h (Section 8.5). |
+| End uplinks with a forged 4.01 | Possible only after a recovery, for the uplinks that wait under PREV, as long as PREV exists. The attacker must be the only contact of the device for 24 h. It answers the uplinks with a forged 4.01, relays the recovery handshake to the genuine server, and answers the uplinks under PREV with a forged 4.01 again. It can repeat this once per 24 h, because at most one recovery starts in this time. The loss is final for the message: it ends some hours after the forged 4.01, and not at the end of its lifetime of up to 72 h. A gateway that only drops messages delays them until an honest gateway comes. Beside an honest gateway the attack does not start. The application learns that an uplink expired, and it decides if it sends the content again (Section 8.5). A key update does not open this attack. |
 | Link the messages of a device | Limited (Section 8.9). |
 | Use the gateway of another party to send traffic to a host that does not run Courier | Prevented by the consent check (Section 6.1). |
 | Use the gateway of another party to load a Courier server | Limited. A BLE node can cause sync requests with invalid uplinks and blob fetches towards a server that passed the check. The limits per session and per server name bound the volume (Sections 6.7, 7.5). The server can then throttle the address of an honest gateway. |
@@ -3251,7 +3288,8 @@ open:
 This appendix is informative. It lists the points that this version of
 the document does not define. The author has not decided them. Entry D-1
 is the most urgent one. The entries D-2 to D-16 concern security. The
-entries D-17 to D-31 concern interoperability.
+entries D-17 to D-31 concern interoperability. Entry D-32 concerns
+security.
 
 The column "Present implementation" states what the implementation in
 the repository of this document does. It gives the gap number of the
@@ -3265,7 +3303,7 @@ same kind.
 | D-2 | 5.4, 8.3, 8.4 | Does a receiver accept a `message_3` or an OSCORE option that is not in the shortest encoding? | EDHOC does not authenticate the CBOR header of `message_3`. A gateway can encode a copy again. The copy verifies and has another `req-hash`. The server then discards the genuine copy in step 2 of Section 5.4. | The server accepts only the deterministic encoding of `message_3`. A receiver accepts only `09 00 kid` in a request and an empty option in a response (gaps 1, 2). |
 | D-3 | 8.3 | Is SHA-256(`message_1`) alone the key of a handshake session in the server? | A registered device can send the `message_1` of another device as its own key update. The other handshake then gets no `message_2` for up to 72 h. | The key is the kind of the handshake, the device for a key update, and SHA-256(`message_1`) (gap 48). |
 | D-4 | 5.5, 8.5 | How does the order rule for downlink requests apply across CUR and PREV? | Each context set has its own indexes. A request under PREV that a gateway held back can take effect after a newer request under CUR. | After the device processed a request under CUR, a new request under PREV gets 4.09 (gap 19). |
-| D-5 | 5.1, 8.5 | When does a server send the unprotected 4.01 response? | The second recovery condition depends on this response. An index that left the window and a lost context look the same to the server. | The server discards a processed index inside the window without a response. An index outside the window gets the 4.01 (gap 35). |
+| D-5 | 5.1, 8.5 | When does a server send the unprotected 4.01 response? | The second recovery condition depends on this response. An index that left the window and a lost context look the same to the server. | The server discards a processed index inside the window without a response. An index outside the window gets the 4.01 (gap 35). It checks before the response that no other instance changed its storage. |
 | D-6 | 8.6 | Does a home record that names another binding of the device change the credentials of that binding? | The server of one binding can replace the pinned credentials of another binding. | The credentials of the other binding stay. The device continues with step 5 (gap 51). |
 | D-7 | 4.6 | Does a failed consent check for one name stop connections to all devices with the same hint? | A BLE node that presents a failing name with the hint of a genuine server stops the connections of this gateway to devices of that server. The time is 5 minutes to 24 h for each presentation. | The gateway follows the text (gap 47). |
 | D-8 | 8.2 | What does a device do with a `C_R` that does not have 4 bytes, and a receiver with a critical EAD item? Do the `kid_R` values of two `CRED_R` in one record differ? | A `C_R` equal to `C_I` gives both directions of the base context the same Sender ID. Two implementations can accept different messages. | The device discards a `message_2` whose `C_R` does not have 4 bytes. A receiver rejects a message with a critical EAD item (gaps 15, 50). |
@@ -3292,6 +3330,7 @@ same kind.
 | D-29 | 9 | Which parameters are constants that both sides share, and which are defaults? Section 9 does not list the wake limit of 6, the token lengths, the collection times of 100 ms and 2 s, the retry times and the cache shares. | A change of a shared constant, for example an index window or the limit of 98 tags, stops the communication between two implementations. | The constants of the crate `courier-core` equal Section 9. |
 | D-30 | 1.5 | How are `uint8(L)` and the string literals of the hash inputs encoded? The hint uses a separator of 0x00. The tag and `EID_hs` do not. | The test vectors of Appendix B fix the present encoding. The text alone does not. | The literals are ASCII without a terminator. `uint8(L)` is one byte. |
 | D-31 | 8.5, 8.9 | Does "RECOMMENDED" in the list of Section 8.5 apply to the 30 days or to the start of the key update? Section 8.9 permits a separate BLE address per entry. Sections 3.3 and 4.1 name one address. | Devices can differ in the interval of the key update and in the number of addresses. | The constant for the key update interval is 30 days. |
+| D-32 | 5.6, 8.5 | Does the server tell the device under CUR which context set it held before the recovery? | The 4.01 response that ends an uplink under PREV is not authenticated. A gateway that relays a recovery can therefore end uplinks (Section 8.8). An optional key in the `ctl-down` of the response to the combined request could carry the first uplink `kid` of the set that the handshake replaced. If it equals PREV of the device, the server still has the set, and a 4.01 response ends nothing. If it differs or says "none", the device ends the uplinks under PREV at once and needs no 4.01 response. A receiver ignores an unknown key, so old devices and servers continue to work. | The device uses the 4.01 response (Section 8.5). The key does not exist. |
 
 ## Appendix E. Change Log
 
@@ -3302,3 +3341,4 @@ since the first public version of this document.
 |--------|---------|------|--------|
 | CR-33 | 3.3, 8.4 | A device SHOULD queue a control request when an application uplink waits for an index. | A device that deleted 56 uplinks before their responses arrived sent nothing for up to 7 days. |
 | CR-01 | 5.4, 6.4 | Step 3 records the request and stores the response in one atomic write. The response leaves the receiver only after the write succeeded. An application that does not declare its effects as part of the write gets the request after the record, as before. Status 1 also covers a failed write. The former text recorded the request first and stored the response later in all cases. | A server that stopped between the two writes lost the uplink for its application, and the device never got a response. |
+| CR-32 | 4.5, 5.1, 8.5, 8.8 | After a recovery, a 4.01 response ends an uplink under PREV. The conditions are in Section 8.5. A server sends no 4.01 response for an unknown context if it is not sure that its state is the present one. | The old uplinks filled the queue of the device after the first recovery. The device then sent no new uplink, and a second recovery 24 h later was necessary. In a simulation the devices returned after 48 h instead of 24 h. |

@@ -375,6 +375,8 @@ pub struct Srv {
     pub answers: Vec<(u8, Vec<u8>, Option<Vec<u8>>)>,
     /// A key update request gets this protected error.
     pub refuse_key_update: bool,
+    /// Answers uplinks of an unknown context with 4.01.
+    pub lost: bool,
     pub copies: usize,
     /// The server is a tool for the local claim: `CRED_R` travels by value.
     pub tool: bool,
@@ -421,6 +423,7 @@ impl Srv {
             open: Vec::new(),
             answers: Vec::new(),
             refuse_key_update: false,
+            lost: false,
             copies: 0,
             tool: false,
         }
@@ -574,7 +577,9 @@ impl Srv {
                 self.copies += 1;
                 Some(out[..len].to_vec())
             }
-            server::Received::Pending | server::Received::Discard(_) => None,
+            server::Received::Pending | server::Received::Discard(_) => {
+                self.lost.then(|| plain(CODE_UNAUTHORIZED, msg.token, &[]))
+            }
         }
     }
 

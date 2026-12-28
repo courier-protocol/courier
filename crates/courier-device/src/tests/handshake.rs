@@ -1,6 +1,7 @@
 //! Handshake, key update and recovery (Sections 8.2, 8.3, 8.5).
 
 use super::world::*;
+use crate::queue::Kind;
 use crate::*;
 use courier_core::cbor::CtlDown;
 use courier_core::coap::Message;
@@ -615,4 +616,171 @@ fn a_repeated_ack_counts_once_for_the_recovery() {
     w.tick();
     w.offline();
     assert_eq!(acked(&w), 2);
+}
+
+fn unauthorized(uplink: &[u8]) -> Vec<u8> {
+    plain(0x81, &token(uplink), &[])
+}
+
+/// A device that holds `n` offered uplinks under its first context and then completes a recovery.
+/// If `lost`, the server does not have that context. Returns the uplinks.
+fn recovered(s: &mut Srv, n: usize, lost: bool) -> (World, Vec<Vec<u8>>) {
+    let mut w = World::active(s);
+    if lost {
+        s.lose_contexts();
+    }
+    w.advance(hours(25));
+    for i in 0..n {
+        w.try_send(B0, &[i as u8], None).unwrap();
+    }
+    let mut old = Vec::new();
+    while old.len() < n {
+        for m in w.offline() {
+            let queue = &w.dev.core.queue;
+            let slot = queue.find_token(0, &token(&m)).unwrap();
+            if queue.get(slot).unwrap().kind == Kind::App && !old.contains(&m) {
+                old.push(m);
+            }
+        }
+        w.advance(ms(100_000));
+    }
+    let m1 = w.deliver(0, &[unauthorized(&old[0])]);
+    assert!(w.app.done.is_empty(), "no uplink ends before the recovery");
+    let is_m1 = |m: &&Vec<u8>| Message::parse(m).unwrap().oscore_option().is_none();
+    let m1 = m1.iter().find(is_m1).unwrap();
+    // The handshake alone: no gateway delivers a response to the old uplinks.
+    let m2 = s.uplink(w.srv_now(), m1).unwrap();
+    let hs = w.dev.core.bindings[0].as_ref().unwrap().hs.as_ref();
+    assert!(hs.unwrap().unprotected);
+    w.advance(ms(100_000));
+    let seen = w.deliver(1, &[m2]);
+    let is_combined = |m: &&Vec<u8>| transport::is_combined(&Message::parse(m).unwrap());
+    let combined = seen.iter().find(is_combined).unwrap();
+    let done = s.uplink(w.srv_now(), combined).unwrap();
+    w.advance(ms(100_000));
+    w.deliver(1, &[done]);
+    assert!(w.dev.core.bindings[0].as_ref().unwrap().hs.is_none());
+    assert!(w.app.done.is_empty());
+    (w, old)
+}
+
+#[test]
+fn a_4_01_after_a_recovery_ends_exactly_its_uplink() {
+    for reboot in [false, true] {
+        let mut s = server("iot.example.com");
+        let n = limits::UPLINKS;
+        let (mut w, old) = recovered(&mut s, n, true);
+        if reboot {
+            w.reboot();
+        }
+        assert!(w.try_send(B0, b"new", None).is_err(), "the queue is full");
+        // Another code or another token ends nothing.
+        w.deliver(
+            0,
+            &[plain(0x84, &token(&old[0]), &[]), plain(0x81, &[1, 2], &[])],
+        );
+        assert!(w.app.done.is_empty());
+        w.advance(ms(1_000_000));
+        w.deliver(0, &[unauthorized(&old[0])]);
+        assert_eq!(w.app.done.len(), 1, "reboot {reboot}");
+        assert_eq!(w.app.done[0].1, None);
+        // The place is free. The new uplink has the new context.
+        w.try_send(B0, b"new", None).unwrap();
+        w.advance(ms(1_000_000));
+        w.online(&mut [&mut s]);
+        assert_eq!(w.app.done.len(), 2);
+        assert!(w.app.done[1].1.is_some());
+        for (i, m) in old.iter().enumerate().skip(1) {
+            w.advance(ms(1_000_000));
+            w.deliver(0, &[unauthorized(m)]);
+            assert_eq!(w.app.done.len(), 2 + i);
+        }
+    }
+}
+
+/// The server answered an old uplink before it lost its contexts, and a gateway delivers the
+/// answer after the recovery. The answer completes its uplink. It does not show that the server
+/// still has the context, so a 4.01 ends the others.
+#[test]
+fn a_delayed_response_under_prev_does_not_stop_the_rule() {
+    let mut s = server("iot.example.com");
+    let (mut w, old) = recovered(&mut s, 3, false);
+    let held = s.uplink(w.srv_now(), &old[0]).unwrap();
+    s.lose_contexts();
+    w.deliver(0, &[held]);
+    assert_eq!(w.app.done.len(), 1);
+    assert!(w.app.done[0].1.is_some());
+    w.advance(ms(100_000));
+    w.deliver(0, &[unauthorized(&old[1]), unauthorized(&old[2])]);
+    assert_eq!(w.app.done.len(), 3);
+    assert!(w.app.done[1..].iter().all(|(_, d)| d.is_none()));
+}
+
+/// The recovery came from a forged 4.01, and the server holds the old context. An uplink without
+/// a 4.01 gets its response. A forged 4.01 ends an uplink that the server can read: this is the
+/// cost of the rule (Section 8.8).
+#[test]
+fn after_a_false_recovery() {
+    let mut s = server("iot.example.com");
+    let (mut w, old) = recovered(&mut s, 3, false);
+    w.deliver(0, &[unauthorized(&old[1])]);
+    let answers = [&old[0], &old[1], &old[2]].map(|m| s.uplink(w.srv_now(), m).unwrap());
+    w.advance(ms(100_000));
+    w.deliver(0, &answers);
+    let done: Vec<_> = w.app.done.iter().map(|(_, d)| d.is_some()).collect();
+    assert_eq!(done, [false, true, true]);
+}
+
+/// A firmware without the rule does not know the record of the recovery. It creates new
+/// contexts, whose numbers start again. A later firmware with the rule finds the old record.
+#[test]
+fn an_old_record_of_a_recovery_has_no_effect() {
+    for own in [true, false] {
+        let mut s = server("iot.example.com");
+        let (mut w, old) = recovered(&mut s, 2, false);
+        let key = courier_core::io::StorageKey {
+            area: courier_core::io::Area::Binding,
+            id: 0x200,
+        };
+        let mut record = w.flash().records.get(&key).expect("a record").clone();
+        if !own {
+            record[0] ^= 1;
+        }
+        w.flash().records.insert(key, record);
+        w.reboot();
+        w.advance(ms(100_000));
+        w.deliver(0, &[unauthorized(&old[1])]);
+        assert_eq!(w.app.done.len(), usize::from(own), "own record {own}");
+    }
+}
+
+#[test]
+fn a_4_01_after_a_key_update_ends_nothing() {
+    let mut s = server("iot.example.com");
+    let mut w = World::active(&mut s);
+    w.advance(ms(100_000));
+    w.send(B0, b"early");
+    let early = w.offline()[0].clone();
+    // The key update runs, and the gateway holds the uplink back.
+    let x = w.dev.core.bindings[0].as_mut().unwrap();
+    x.meta.rekey = true;
+    w.tick();
+    let mut to_device: Vec<Vec<u8>> = Vec::new();
+    for _ in 0..8 {
+        w.advance(ms(100_000));
+        let seen = w.deliver(0, &to_device);
+        to_device = seen
+            .iter()
+            .filter(|m| **m != early)
+            .filter_map(|m| s.uplink(w.srv_now(), m))
+            .collect();
+    }
+    let x = w.dev.core.bindings[0].as_ref().unwrap();
+    assert!(x.ctx.previous().is_some(), "no key update");
+    assert!(w.app.done.is_empty());
+    for _ in 0..3 {
+        w.advance(hours(1));
+        w.deliver(0, &[unauthorized(&early)]);
+    }
+    assert!(w.app.done.is_empty());
 }

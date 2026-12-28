@@ -291,6 +291,8 @@ pub struct Server<R: RngCore + CryptoRng, S: Store = MemoryStore> {
     retry_at: Option<Instant>,
     /// A call works on the state. Still true at the next call: the last one ended with a panic.
     busy: bool,
+    /// The store confirmed in this sync that the memory is the present state.
+    current: bool,
     /// The uplink that the transactional application processes now.
     working: Option<UplinkHandle>,
     /// Uplinks during which the application ended with a panic, one item per panic.
@@ -338,6 +340,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             db: Db::new(store),
             retry_at: None,
             busy: false,
+            current: false,
             working: None,
             panics: Vec::new(),
             uncertain: Vec::new(),
@@ -979,6 +982,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             };
         }
         self.busy = true;
+        self.current = false;
         while let Some((_, key)) = self
             .eid_timers
             .first()
@@ -1554,6 +1558,14 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             // server cannot tell the cases apart. The device limits the effect (24 h rule). An
             // index inside the window that is processed stays in the search index, so its copies
             // are discarded without a response (Section 5.4, step 2).
+            //
+            // The answer can end an uplink of the device, so it needs the present state.
+            if self.config.unknown_context_hint && !self.current {
+                self.current = self.db.is_current();
+                if !self.current {
+                    return Outcome::Keep;
+                }
+            }
             let hint = self
                 .config
                 .unknown_context_hint

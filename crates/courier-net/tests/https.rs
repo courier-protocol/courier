@@ -662,6 +662,9 @@ impl Store for CountingStore {
         self.1.fetch_add(1, SeqCst);
         self.0.load()
     }
+    fn is_current(&mut self) -> Result<bool, StoreError> {
+        Ok(true)
+    }
     fn commit(&mut self, ops: &[Op]) -> Result<(), StoreError> {
         self.0.commit(ops)
     }

@@ -491,3 +491,44 @@ fn previous_image_cannot_confirm_after_a_failed_write() {
     }
     assert!(stayed_in_trial > 0, "no write of the record failed");
 }
+
+/// The server lost its contexts while a status message waited. The device sends the status in a
+/// new message after the recovery.
+#[test]
+fn a_status_message_survives_the_loss_of_the_contexts() {
+    for reboot in [false, true] {
+        let (mut w, mut s) = setup();
+        let u = update(&mut w, 11, 2);
+        assert_eq!(offer(&mut w, &mut s, &u, None, None), CODE_CHANGED);
+        reports(&mut w, &mut s);
+        load(&mut w, &u.blob);
+        assert_eq!(w.dev.fw_state(), FwState::TrialBoot);
+        // The status leaves the device under the context that the server is about to lose.
+        w.advance(ms(400_000));
+        w.offline();
+        s.lose_contexts();
+        s.statuses.clear();
+        if reboot {
+            w.reboot();
+            w.dev.fw_trial_result(TrialResult::Passed).unwrap();
+        }
+        s.lost = true;
+        for _ in 0..40 {
+            w.advance(hours(1));
+            w.online(&mut [&mut s]);
+        }
+        let states: Vec<_> = s
+            .statuses
+            .iter()
+            .map(|p| FwStatus::decode(p).unwrap().state)
+            .collect();
+        // The lost message had the status "image verified". After a restart the device does not know
+        // it any more and reports the present state in its place.
+        use FwState::{Confirmed, ImageVerified, TrialBoot};
+        if reboot {
+            assert_eq!(states, [Confirmed, TrialBoot, Confirmed]);
+        } else {
+            assert_eq!(states, [ImageVerified, TrialBoot]);
+        }
+    }
+}

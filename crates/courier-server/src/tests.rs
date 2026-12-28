@@ -49,16 +49,28 @@ struct Inner {
     fault: Option<(usize, usize, Fault)>,
     load_fails: bool,
     loads: usize,
+    /// Changes by all instances.
+    changes: usize,
     /// The commit with this number panics.
     panic_at: Option<usize>,
 }
 
-/// A store that two servers can share.
-#[derive(Clone, Default)]
-struct TestStore(Rc<RefCell<Inner>>);
+/// A store that two servers can share. The number counts the changes of the store that this
+/// instance knows.
+#[derive(Default)]
+struct TestStore(Rc<RefCell<Inner>>, usize);
+
+impl Clone for TestStore {
+    fn clone(&self) -> Self {
+        TestStore(self.0.clone(), 0)
+    }
+}
 
 impl Store for TestStore {
     type Tx = AppLog;
+    fn is_current(&mut self) -> Result<bool, StoreError> {
+        Ok(self.0.borrow().changes == self.1)
+    }
     fn transact<T>(
         &mut self,
         body: &mut crate::store::Body<'_, AppLog, T>,
@@ -74,6 +86,7 @@ impl Store for TestStore {
     }
     fn load(&mut self) -> Result<Vec<(Key, Value)>, StoreError> {
         let mut s = self.0.borrow_mut();
+        self.1 = s.changes;
         s.loads += 1;
         if s.load_fails {
             return Err(StoreError::Failed("test".into()));
@@ -84,6 +97,11 @@ impl Store for TestStore {
         let mut s = self.0.borrow_mut();
         let n = s.commits;
         s.commits += 1;
+        // Another instance wrote before: this one stays behind.
+        if s.changes == self.1 {
+            self.1 += 1;
+        }
+        s.changes += 1;
         if s.panic_at == Some(n) {
             drop(s);
             panic!("test panic of the store");
@@ -3038,6 +3056,42 @@ fn waiting_uplinks_survive_a_reload() {
     .unwrap();
     let a = w.up(eid(1), &u.msg).msg.unwrap();
     assert_eq!(d.open(&u, &a), Some((CODE_CONTENT, b"r".to_vec())));
+}
+
+/// An instance with an old state does not tell a device that its context is lost.
+#[test]
+fn an_old_instance_sends_no_4_01() {
+    let mut a = World::new();
+    let mut d = a.enrol(1);
+    let s = Server::open(
+        config(|_| {}),
+        identity(0x0a),
+        ChaCha20Rng::from_seed([5; 32]),
+        a.store.clone(),
+    )
+    .unwrap();
+    let mut b = World {
+        s,
+        store: a.store.clone(),
+        app: App::new(),
+        now: a.now,
+        gw: a.gw,
+    };
+    a.at(Duration::from_secs(1));
+    a.key_update(&mut d);
+    let u = d.data(b"x");
+    let first = a.up(d.eid(), &u.msg).msg.unwrap();
+    assert!(d.open(&u, &first).is_some());
+    // The instance `b` does not know the new set yet.
+    b.now = a.now;
+    assert_eq!(b.up(d.eid(), &u.msg), KEEP);
+    assert_eq!(rest(&b.up(d.eid(), &u.msg).msg.unwrap()), rest(&first));
+    assert!(b.app_log().len() == 1 && b.app.calls == 0);
+    // The server that is sure of its state answers.
+    a.s.remove_device(&d.id).unwrap();
+    let v = d.data(b"y");
+    let r = a.up(d.eid(), &v.msg).msg.unwrap();
+    assert_eq!(Message::parse(&r).unwrap().code, CODE_UNAUTHORIZED);
 }
 
 /// Two servers on one store. The second one loads its state again and never answers with other

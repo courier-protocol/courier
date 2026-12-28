@@ -330,6 +330,7 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
         let Some(x) = self.bindings[b].as_mut() else {
             return;
         };
+        let recovery = x.hs.as_ref().is_some_and(|h| h.unprotected);
         let done =
             x.ctx
                 .complete_handshake(op, msg, &mut self.buf.b, &mut self.buf.a, &mut self.storage);
@@ -338,6 +339,9 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
             // The verification or the write failed. The combined request stays in the queue.
             Err(DeviceError::Storage(_)) | Err(_) => return,
         };
+        if recovery && x.ctx.previous().is_some() {
+            x.set_recovered(b, &mut self.storage);
+        }
         self.end_handshake(b);
         self.response_verified(b);
         // Section 8.2, step 3: a control request under the new context set.

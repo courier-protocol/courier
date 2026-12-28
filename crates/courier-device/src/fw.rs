@@ -113,6 +113,8 @@ pub(crate) struct FwRecord {
     check_until: Option<Instant>,
     last_progress: Instant,
     reports: heapless::Vec<Report, REPORTS>,
+    /// The report in the queue. Not stored.
+    sent: Option<Report>,
     /// The bootloader has the image of the trial boot, as far as the device knows. False between
     /// the record "trial boot" and the return of `fw_install`.
     handed_over: bool,
@@ -139,6 +141,7 @@ impl Default for FwRecord {
             check_until: None,
             last_progress: Instant::ZERO,
             reports: heapless::Vec::new(),
+            sent: None,
             handed_over: false,
             before_reboot: false,
             trial_checked: false,
@@ -749,6 +752,26 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
         self.send_report(app);
     }
 
+    /// The status message of a lost context set ended without an answer (Section 8.5). The device
+    /// creates a new message with this status. After a reboot it reports the present state.
+    pub fn fw_report_lost(&mut self, b: usize) {
+        let mut new = self.fw.clone();
+        let present = Report {
+            binding: new.binding,
+            sequence: new.accepted.sequence,
+            state: new.state,
+            error: None,
+        };
+        let r = new.sent.take().unwrap_or(present);
+        // A newer report replaces the status of an idle device and a full list.
+        if r.binding as usize != b || r.state == FwState::Idle {
+            return;
+        }
+        if new.reports.insert(0, r).is_ok() && !self.save_fw(new.clone()) {
+            self.fw = new;
+        }
+    }
+
     fn send_report<A: Application>(&mut self, app: &mut A) {
         let Some(r) = self.fw.reports.first().copied() else {
             return;
@@ -756,6 +779,7 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
         let b = r.binding as usize;
         let mut new = self.fw.clone();
         new.reports.remove(0);
+        new.sent = Some(r);
         let known = b < limits::BINDINGS && self.bindings[b].is_some();
         if known {
             let slot = proto_slot(b, Kind::Firmware, 0);

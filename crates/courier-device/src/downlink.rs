@@ -89,9 +89,18 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
                 }
             }
             Content::Combined if protected => self.on_combined_response(b, msg, io),
-            Content::Protected { .. } if !protected => {
+            Content::Protected { set, .. } if !protected => {
                 if msg.code == CODE_UNAUTHORIZED {
                     self.on_unauthorized(b);
+                    // The server lost the set, and its keys are gone. The device does not protect
+                    // the content again: the server can have processed it before the loss.
+                    if self.bindings[b].as_ref().is_some_and(|x| x.is_lost(set)) {
+                        self.expire_uplink(slot, io.app);
+                        #[cfg(feature = "fw-update")]
+                        if u.kind == Kind::Firmware {
+                            self.fw_report_lost(b);
+                        }
+                    }
                 }
             }
             Content::Protected { set, index } => {
