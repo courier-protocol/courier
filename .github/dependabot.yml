@@ -5,6 +5,19 @@ updates:
     schedule: { interval: monthly }
     groups:
       cargo: { patterns: ["*"] }
+    # The EDHOC and OSCORE libraries need these versions. They change together with lakers and
+    # liboscore, by hand. Security alerts are not affected.
+    ignore:
+      - dependency-name: aes
+      - dependency-name: ccm
+      - dependency-name: coap-message-implementations
+      - dependency-name: ctr
+      - dependency-name: hkdf
+      - dependency-name: hmac
+      - dependency-name: p256
+      - dependency-name: rand_chacha
+      - dependency-name: rand_core
+      - dependency-name: sha2
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
