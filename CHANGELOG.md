@@ -3,20 +3,64 @@
 The version is the value `version` in `Cargo.toml`. All crates have the same
 version. Below 1.0 each version can change the protocol and the interfaces.
 
-## Unreleased
+## 0.2.0
+
+Alpha software: no independent expert examined the cryptography.
+
+Compatibility: the protocol version is still 1, and the format of the messages is the
+same. Devices, gateways and servers of 0.1.0 and 0.2.0 work together.
+
+Programs that use the crates need changes. These changes break the build:
+
+- `courier-server`, trait `Store`: the new type `Tx` and the new functions `is_current`
+  and `transact` have no default. The trait cannot be a `dyn Store` any more.
+- `courier-net`, `server::Shared`: `with` and `tick` return the value and not a
+  `Result`. `is_stopped` and the type `Stopped` do not exist any more. After a panic the
+  server loads its state from the store and continues. The application keeps its own
+  state, so it must stay usable after a panic in one of its functions.
+- `courier-net`, `client::ClientConfig` is `#[non_exhaustive]`. Start with
+  `ClientConfig::default()` and set the fields.
+- `courier-device`, `Config` has the new field `recovery_after_401`. Add
+  `..Config::default()`.
+- `courier-core`, `consts::RECOVERY_AFTER_401_SILENCE` has the new name
+  `RECOVERY_AFTER_401`.
+- `courier-zephyr`, `RsConfig` has the field `recovery_after_401_h` in the first of the two
+  reserved bytes. The size and the other positions are the same. The value 0 selects the
+  default of 24 hours.
 
 Added:
 
-- `courier_rs_bind2()` in the C interface: a binding with a second credential of the
-  server. The specification states what a reserve key gives after a loss and after a
-  theft (Section 8.6).
-- Gateway option `--allow-private-for NAME`, and `ClientConfig::allow_private_for`: a
-  server in the own network without a change of the address filter for other names.
+- Server: an application can write its effect in the transaction in which the library
+  records the uplink and stores the response. Implement `TransactionalApplication` and
+  give it to the server as `Transactional`. An `Application` of 0.1.0 works without a
+  change.
+- Server: `Application::admits`. An application without room for an uplink can refuse
+  it before the server records it. The gateway keeps the uplink.
+- Device: the time before a recovery is a setting of 1 to 24 hours, `T_401`
+  (`Config::recovery_after_401`, `courier_rs_set_recovery_after_401()`). The default is
+  24 hours, as before.
+- Device: `courier_rs_bind2()` in the C interface makes a binding with a second
+  credential of the server. The specification states what a reserve key gives after a
+  loss and after a theft (Section 8.6).
+- Gateway: option `--allow-private-for NAME`, and `ClientConfig::allow_private_for`. They
+  permit a server in the own network without a change of the address filter for other
+  names.
 
-Changed:
+Corrected:
 
-- `ClientConfig` of `courier-net` is `#[non_exhaustive]`. Start with
-  `ClientConfig::default()` and set the fields.
+- Server: a stop between the record of an uplink and its response lost the uplink for
+  the application. A `TransactionalApplication` does not have this gap.
+- Device: after a recovery, uplinks under the lost context filled the queue. The device
+  now ends them, and the application gets the result `Expired`.
+- Server: a device that changed between two names of one server lost its new context
+  set when it released the old binding.
+
+Specification: Appendix E lists the changes of normative text. Issues D-32 and D-33 are
+new and open.
+
+Known limits: the limits of 0.1.0 still apply.
+[Limits and known problems](https://github.com/courier-protocol/courier/blob/main/docs/limits.md)
+has the complete list.
 
 ## 0.1.0
 
