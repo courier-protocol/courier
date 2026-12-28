@@ -100,18 +100,24 @@ a private address, so it needs exceptions:
 |--------|--------|
 | `--ca FILE` | Accepts only certificates of the authority in this file, in place of the public authorities |
 | `--resolve NAME=IP:PORT` | Uses this address for the server name, without DNS |
-| `--allow-private` | Switches the address rule off |
+| `--allow-private-for NAME` | Permits a server with this name in your own network. With `--resolve` for the same name each address passes, because you typed it. Repeat it for more names |
+| `--allow-private` | Switches the address rule off for every name |
 | `--no-blob` | Does not transfer large data, thus also no firmware |
 | `--verbose` | Writes more details into the log |
 
 With `--ca` the gateway serves only servers of this one authority. With
 `--allow-private` a strange device can cause connections into your own network.
-Use this option only for tests, or restrict the connections with a firewall.
+Use this option only for tests, or restrict the connections with a firewall. For a
+server in your own network use `--allow-private-for` with its name. The gateway then
+connects to this name also at the addresses 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
+and fc00::/7, and at addresses in the networks of its own interfaces. It refuses
+loopback, link-local and multicast addresses, 0.0.0.0/8 and 100.64.0.0/10, except when
+`--resolve` gives the address for this name.
 
 With systemd, write the options into the file `/etc/default/courier-gateway`:
 
 ```
-COURIER_GATEWAY_OPTIONS=--allow-private --ca /etc/courier-ca.pem --resolve iot.example.com=192.0.2.10:8443
+COURIER_GATEWAY_OPTIONS=--allow-private-for iot.example.com --ca /etc/courier-ca.pem --resolve iot.example.com=192.0.2.10:8443
 ```
 
 ## When something goes wrong

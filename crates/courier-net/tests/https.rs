@@ -50,11 +50,11 @@ fn listen() -> (TcpListener, SocketAddr) {
 }
 
 fn config(pki: &Pki, at: SocketAddr) -> ClientConfig {
-    ClientConfig {
-        allow_private_addresses: true,
-        roots: Some(vec![reqwest::Certificate::from_pem(&pki.ca).unwrap()]),
-        hosts: [(NAME.to_string(), at)].into(),
-    }
+    let mut c = ClientConfig::default();
+    c.allow_private_for = vec![name()];
+    c.roots = Some(vec![reqwest::Certificate::from_pem(&pki.ca).unwrap()]);
+    c.hosts = [(NAME.to_string(), at)].into();
+    c
 }
 
 fn name() -> ServerName {
@@ -265,7 +265,10 @@ async fn no_request_without_a_trusted_connection() {
 
     // The address filter: loopback, without the switch for a private deployment.
     let mut c = config(&p, at);
-    c.allow_private_addresses = false;
+    c.allow_private_for.clear();
+    assert_eq!(ask(c.clone(), requests()).await, none);
+    // The permission of another name does not count.
+    c.allow_private_for = vec![ServerName::new("other.example.com").unwrap()];
     assert_eq!(ask(c, requests()).await, none);
     // A certificate of another CA.
     let mut c = config(&p, at);

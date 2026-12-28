@@ -112,6 +112,66 @@ pub fn may_connect(addr: IpAddr, own_prefixes: &[(IpAddr, u8)]) -> bool {
         })
 }
 
+/// True if `addr` is in the own network of the operator: in a private range (RFC 1918, or
+/// fc00::/7) or in a prefix of the own interfaces. Loopback, link-local, multicast, 0.0.0.0/8,
+/// 240.0.0.0/4 and the shared range 100.64.0.0/10 are never part of it, also if an interface has
+/// such an address.
+fn in_own_network(addr: IpAddr, own_prefixes: &[(IpAddr, u8)]) -> bool {
+    let v4 = |a, b, c, d| Ipv4Addr::new(a, b, c, d);
+    let v6 = |first| Ipv6Addr::new(first, 0, 0, 0, 0, 0, 0, 0);
+    match addr {
+        IpAddr::V4(a) => {
+            let never = [
+                (v4(0, 0, 0, 0), 8),
+                (v4(100, 64, 0, 0), 10),
+                (v4(127, 0, 0, 0), 8),
+                (v4(169, 254, 0, 0), 16),
+                (v4(224, 0, 0, 0), 3),
+            ];
+            let private = [
+                (v4(10, 0, 0, 0), 8),
+                (v4(172, 16, 0, 0), 12),
+                (v4(192, 168, 0, 0), 16),
+            ];
+            let own = own_prefixes.iter().filter_map(|(n, len)| match n {
+                IpAddr::V4(n) => Some((*n, *len)),
+                IpAddr::V6(_) => None,
+            });
+            !never.iter().any(|(n, len)| in_v4(a, *n, *len))
+                && private
+                    .into_iter()
+                    .chain(own)
+                    .any(|(n, len)| in_v4(a, n, len))
+        }
+        IpAddr::V6(a) => {
+            // ::/8 has the unspecified address, loopback and the addresses that embed IPv4.
+            let never = [(v6(0), 8), (v6(0xfe80), 10), (v6(0xff00), 8)];
+            let own = own_prefixes.iter().filter_map(|(n, len)| match n {
+                IpAddr::V6(n) => Some((*n, *len)),
+                IpAddr::V4(_) => None,
+            });
+            !never.iter().any(|(n, len)| in_v6(a, *n, *len))
+                && std::iter::once((v6(0xfc00), 7))
+                    .chain(own)
+                    .any(|(n, len)| in_v6(a, n, len))
+        }
+    }
+}
+
+/// As [`select`], for a server that the operator permits in the own network. The result also has
+/// the addresses of private ranges and of the prefixes of the own interfaces. An IPv4-mapped
+/// address counts as the IPv4 address.
+pub fn select_in_own_network(
+    resolved: impl IntoIterator<Item = IpAddr>,
+    own_prefixes: &[(IpAddr, u8)],
+) -> Vec<IpAddr> {
+    let permitted = resolved
+        .into_iter()
+        .map(|a| a.to_canonical())
+        .filter(|a| may_connect(*a, own_prefixes) || in_own_network(*a, own_prefixes));
+    select(permitted, own_prefixes, true)
+}
+
 /// Applies the filter to the answer of a name resolution. Returns the addresses that the
 /// transport may connect to, without duplicates and at most [`ADDRESSES_MAX`]. An empty result
 /// is [`crate::NetError::Connect`]. `allow_private` is
@@ -209,6 +269,92 @@ mod tests {
             "1fff::1",
         ] {
             assert!(!ok(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn a_permitted_server_in_the_own_network() {
+        let own: Vec<(IpAddr, u8)> = [
+            ("127.0.0.1", 8),
+            ("169.254.7.7", 16),
+            ("100.64.0.7", 10),
+            ("198.18.0.7", 24),
+            ("93.184.216.7", 24),
+            ("::1", 128),
+            ("fe80::7", 64),
+            ("2003:db:1::7", 64),
+        ]
+        .map(|(a, len)| (a.parse().unwrap(), len))
+        .to_vec();
+        let passes = |a: &str, own: &[(IpAddr, u8)]| {
+            let a: IpAddr = a.parse().unwrap();
+            let out = select_in_own_network([a], own);
+            assert!(out.is_empty() || out == [a.to_canonical()]);
+            !out.is_empty()
+        };
+        for a in [
+            "10.0.0.0",
+            "10.255.255.255",
+            "172.16.0.0",
+            "172.31.255.255",
+            "192.168.0.0",
+            "192.168.255.255",
+            "fc00::1",
+            "fdff::1",
+            "::ffff:10.0.0.5",
+            // Public addresses, as without the permission.
+            "8.8.8.8",
+            "2606:4700::1",
+        ] {
+            assert!(passes(a, &[]) && passes(a, &own), "{a}");
+        }
+        // In a prefix of an own interface. Without this interface the public ones pass, too.
+        for a in [
+            "198.18.0.9",
+            "93.184.216.9",
+            "2003:db:1::9",
+            "::ffff:198.18.0.9",
+        ] {
+            assert!(passes(a, &own), "{a}");
+        }
+        assert!(!passes("198.18.0.9", &[]) && !passes("198.18.1.9", &own));
+        // Never, also in a prefix of an own interface.
+        for a in [
+            "0.0.0.0",
+            "0.255.255.255",
+            "100.64.0.1",
+            "100.127.255.255",
+            "127.0.0.1",
+            "127.255.255.255",
+            "169.254.0.0",
+            "169.254.169.254",
+            "169.254.255.255",
+            "224.0.0.1",
+            "239.255.255.255",
+            "240.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "::7f00:1",
+            "fe80::1",
+            "febf::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+            "::ffff:100.64.0.1",
+            "::ffff:0.0.0.1",
+            "::ffff:224.0.0.1",
+            "64:ff9b::a00:1",
+        ] {
+            // The last list: an interface whose prefix covers everything, as some tunnels have.
+            let all = ["0.0.0.0", "::"].map(|n| (n.parse().unwrap(), 0));
+            for own in [&[][..], &own, &all] {
+                assert!(!passes(a, own), "{a}");
+            }
+        }
+        // Neighbours of the private ranges are public addresses and reach no own network.
+        for a in ["172.15.255.255", "172.32.0.0", "192.169.0.0", "11.0.0.0"] {
+            assert!(!in_own_network(a.parse().unwrap(), &[]), "{a}");
         }
     }
 

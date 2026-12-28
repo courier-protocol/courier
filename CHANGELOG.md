@@ -10,6 +10,13 @@ Added:
 - `courier_rs_bind2()` in the C interface: a binding with a second credential of the
   server. The specification states what a reserve key gives after a loss and after a
   theft (Section 8.6).
+- Gateway option `--allow-private-for NAME`, and `ClientConfig::allow_private_for`: a
+  server in the own network without a change of the address filter for other names.
+
+Changed:
+
+- `ClientConfig` of `courier-net` is `#[non_exhaustive]`. Start with
+  `ClientConfig::default()` and set the fields.
 
 ## 0.1.0
 

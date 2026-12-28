@@ -22,11 +22,18 @@ const RESOLUTION_LIFETIME: Duration = Duration::from_secs(300);
 /// Names with an open client.
 const CLIENTS_MAX: usize = 64;
 
-/// Settings of the operator.
+/// Settings of the operator. Start with `ClientConfig::default()`. Later versions can have more
+/// fields.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct ClientConfig {
     /// Same value as `courier_gateway::Config::allow_private_addresses`.
     pub allow_private_addresses: bool,
+    /// Names of servers in the own network. For them the address filter also accepts private ranges
+    /// and the prefixes of the own interfaces (`addr::select_in_own_network`), and every address that
+    /// `hosts` has for the name. For every other name the filter does not change, so a strange
+    /// device causes no connection into the own network.
+    pub allow_private_for: Vec<ServerName>,
     /// Trust anchors in place of the trust store of the platform, for a private deployment.
     pub roots: Option<Vec<reqwest::Certificate>>,
     /// Addresses of names that the client does not resolve with DNS. The address filter applies
@@ -128,6 +135,23 @@ fn no_internet_access(own: &[(IpAddr, u8)]) -> bool {
     !own.iter().any(|(a, _)| routable(a))
 }
 
+/// The address filter with the settings of the operator (Section 6.1, step 2).
+fn filter(
+    c: &ClientConfig,
+    name: &ServerName,
+    resolved: Vec<IpAddr>,
+    own: &[(IpAddr, u8)],
+) -> Vec<IpAddr> {
+    let permitted = c.allow_private_for.contains(name);
+    if c.allow_private_addresses || (permitted && c.hosts.contains_key(name.as_str())) {
+        addr::select(resolved, own, true)
+    } else if permitted {
+        addr::select_in_own_network(resolved, own)
+    } else {
+        addr::select(resolved, own, false)
+    }
+}
+
 impl Shared {
     fn clients(&self) -> std::sync::MutexGuard<'_, HashMap<ServerName, Entry>> {
         self.clients.lock().unwrap_or_else(PoisonError::into_inner)
@@ -148,7 +172,7 @@ impl Shared {
                 (found.map(|a| a.ip()).collect(), PORT)
             }
         };
-        let allowed = addr::select(resolved, &own, self.config.allow_private_addresses);
+        let allowed = filter(&self.config, name, resolved, &own);
         if allowed.is_empty() {
             log::warn!("{}: no address passed the address filter", name.as_str());
             return Err(NetError::Connect);
@@ -320,6 +344,33 @@ async fn read(mut r: Response, max: usize) -> Result<Vec<u8>, NetError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_in_the_own_network() {
+        let name = |n| ServerName::new(n).unwrap();
+        let address = |a: &str| vec![a.parse::<IpAddr>().unwrap()];
+        let mut c = ClientConfig {
+            allow_private_for: vec![name("a.example.com"), name("b.example.com")],
+            ..Default::default()
+        };
+        let at = SocketAddr::from(([127, 0, 0, 1], 443));
+        c.hosts = [("b.example.com".into(), at), ("c.example.com".into(), at)].into();
+        for (n, a, passes) in [
+            ("a.example.com", "10.0.0.5", true),
+            ("a.example.com", "127.0.0.1", false),
+            ("a.example.com", "169.254.169.254", false),
+            // The operator gave the address of this name.
+            ("b.example.com", "127.0.0.1", true),
+            // An address without the permission.
+            ("c.example.com", "127.0.0.1", false),
+            ("d.example.com", "10.0.0.5", false),
+        ] {
+            let out = filter(&c, &name(n), address(a), &[]);
+            assert_eq!(!out.is_empty(), passes, "{n} {a}");
+        }
+        c.allow_private_addresses = true;
+        assert!(!filter(&c, &name("d.example.com"), address("127.0.0.1"), &[]).is_empty());
+    }
 
     /// Review finding: the adapter never reported `Offline`, so an outage counted as failed
     /// consent checks of valid names.

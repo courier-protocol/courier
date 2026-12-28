@@ -58,11 +58,10 @@ async fn uplink_and_downlink_over_https() {
     tokio::spawn(serve(listener, tls, demo.clone()));
 
     let ca = std::fs::read(dir.0.join(files::CA)).unwrap();
-    let client = ClientConfig {
-        allow_private_addresses: true,
-        roots: Some(reqwest::Certificate::from_pem_bundle(&ca).unwrap()),
-        hosts: [(NAME.to_string(), at)].into(),
-    };
+    let mut client = ClientConfig::default();
+    client.allow_private_addresses = true;
+    client.roots = Some(reqwest::Certificate::from_pem_bundle(&ca).unwrap());
+    client.hosts = [(NAME.to_string(), at)].into();
     let (net, results) = HttpsTransport::new(client);
     let (events, ble_events) = mpsc::channel(1024);
     let (tx, mut device_lines) = mpsc::unbounded_channel();
