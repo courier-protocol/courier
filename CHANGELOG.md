@@ -3,6 +3,14 @@
 The version is the value `version` in `Cargo.toml`. All crates have the same
 version. Below 1.0 each version can change the protocol and the interfaces.
 
+## Unreleased
+
+Added:
+
+- `courier_rs_bind2()` in the C interface: a binding with a second credential of the
+  server. The specification states what a reserve key gives after a loss and after a
+  theft (Section 8.6).
+
 ## 0.1.0
 
 First release. Alpha software: no independent expert examined the cryptography.

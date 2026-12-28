@@ -547,6 +547,41 @@ pub unsafe extern "C" fn courier_rs_bind(
     version: u64,
     binding_out: *mut u8,
 ) -> c_int {
+    // SAFETY: the contract of this function covers the first credential. The second is absent.
+    unsafe {
+        courier_rs_bind2(
+            now_ms,
+            name,
+            name_len,
+            cred_r,
+            cred_r_len,
+            core::ptr::null(),
+            0,
+            version,
+            binding_out,
+        )
+    }
+}
+
+/// Like `courier_rs_bind`, with a second credential that the device accepts (Section 5.6). The
+/// server can use it when its first key is lost. Without one, `reserve` is null and `reserve_len` is
+/// 0. A binding that exists gets a reserve only through a home record of its server (Section 8.6).
+///
+/// # Safety
+///
+/// As for `courier_rs_bind`. `reserve` must be null or valid for reads of `reserve_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn courier_rs_bind2(
+    now_ms: u64,
+    name: *const u8,
+    name_len: usize,
+    cred_r: *const u8,
+    cred_r_len: usize,
+    reserve: *const u8,
+    reserve_len: usize,
+    version: u64,
+    binding_out: *mut u8,
+) -> c_int {
     // SAFETY: by the contract of this function `name` is valid for `name_len` bytes.
     let name = unsafe { bytes(name, name_len) };
     // SAFETY: by the contract of this function `cred_r` is valid for `cred_r_len` bytes.
@@ -554,22 +589,38 @@ pub unsafe extern "C" fn courier_rs_bind(
     let (Some(name), Some(cred_r)) = (name, cred_r) else {
         return E_INVALID;
     };
+    let reserve = if reserve.is_null() {
+        // A length without a pointer is a mistake: the caller believes that a reserve exists.
+        if reserve_len != 0 {
+            return E_INVALID;
+        }
+        None
+    } else {
+        // SAFETY: by the contract of this function `reserve` is valid for `reserve_len` bytes.
+        match unsafe { bytes(reserve, reserve_len) } {
+            // Two equal credentials are a mistake of the caller: there is no reserve then.
+            Some(r) if r != cred_r => Some(r),
+            _ => return E_INVALID,
+        }
+    };
     let Some(name) = core::str::from_utf8(name)
         .ok()
         .and_then(|n| ServerName::new(n).ok())
     else {
         return E_INVALID;
     };
-    let Ok(cred) = heapless::Vec::from_slice(cred_r) else {
-        return E_SIZE;
-    };
     let mut home = HomeRecord {
         version,
         name,
         cred_r: heapless::Vec::new(),
     };
-    if home.cred_r.push(cred).is_err() {
-        return E_SIZE;
+    for c in core::iter::once(cred_r).chain(reserve) {
+        let Ok(c) = heapless::Vec::from_slice(c) else {
+            return E_SIZE;
+        };
+        if home.cred_r.push(c).is_err() {
+            return E_SIZE;
+        }
     }
     let mut binding = 0u8;
     let r = with_state(|s| {

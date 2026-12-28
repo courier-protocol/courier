@@ -2499,7 +2499,25 @@ Special cases:
 The old server holds only the public key of the device. After the change
 it cannot impersonate the device and cannot read its traffic.
 
-This section has open issues (Appendix D, D-6).
+A home record with two `CRED_R` values also permits a reserve key: the
+operator keeps the private key of the second value offline.
+
+- The two values have equal rights. The device accepts a handshake with
+  each of them. The record has no order and no time limit for them.
+- After the loss of the first key, the server uses the reserve key. The
+  device accepts it in the next handshake.
+- After a theft of the first key, the reserve key does not remove the
+  stolen key. The removal is a home record with a higher version that
+  does not contain the stolen credential. It protects only a device that
+  receives this record before the attacker completes a handshake with
+  the device. The attacker can otherwise send its own home record. With
+  the version 2^64 - 1 the device accepts no later record.
+- A stolen reserve key gives the attacker the same power. The operator
+  MUST keep the private key of the reserve offline until it uses it.
+- A device that has a binding gets a reserve only through a home record
+  of its server.
+
+This section has open issues (Appendix D, D-6 and D-33).
 
 ### 8.7. Local Claim
 
@@ -3323,8 +3341,8 @@ open:
 This appendix is informative. It lists the points that this version of
 the document does not define. The author has not decided them. Entry D-1
 is the most urgent one. The entries D-2 to D-16 concern security. The
-entries D-17 to D-31 concern interoperability. Entry D-32 concerns
-security.
+entries D-17 to D-31 concern interoperability. The entries D-32 and D-33
+concern security.
 
 The column "Present implementation" states what the implementation in
 the repository of this document does. It gives the gap number of the
@@ -3366,6 +3384,7 @@ same kind.
 | D-30 | 1.5 | How are `uint8(L)` and the string literals of the hash inputs encoded? The hint uses a separator of 0x00. The tag and `EID_hs` do not. | The test vectors of Appendix B fix the present encoding. The text alone does not. | The literals are ASCII without a terminator. `uint8(L)` is one byte. |
 | D-31 | 8.5, 8.9 | Does "RECOMMENDED" in the list of Section 8.5 apply to the 30 days or to the start of the key update? Section 8.9 permits a separate BLE address per entry. Sections 3.3 and 4.1 name one address. | Devices can differ in the interval of the key update and in the number of addresses. | The constant for the key update interval is 30 days. |
 | D-32 | 5.6, 8.5 | Does the server tell the device under CUR which context set it held before the recovery? | The 4.01 response that ends an uplink under PREV is not authenticated. A gateway that relays a recovery can therefore end uplinks (Section 8.8). An optional key in the `ctl-down` of the response to the combined request could carry the first uplink `kid` of the set that the handshake replaced. If it equals PREV of the device, the server still has the set, and a 4.01 response ends nothing. If it differs or says "none", the device ends the uplinks under PREV at once and needs no 4.01 response. A receiver ignores an unknown key, so old devices and servers continue to work. | The device uses the 4.01 response (Section 8.5). The key does not exist. |
+| D-33 | 5.6, 8.6 | How does a device prefer the reserve key after a theft of the first key? | Both credentials have equal rights. An attacker with the stolen first key can complete a recovery and replace the home record, also with the largest version, before the operator reaches the device. A rank per credential could prevent this: the device stores the rank of the credential that authenticated the context, and a record that arrived under a higher rank cannot be replaced under a lower rank. A handshake with the reserve key then takes the device back from the attacker. The rule needs a limit for the version, for example a largest step per record, or a separate version per rank. Otherwise an attacker uses the largest version and blocks the operator. With a rank, the theft of the reserve key is worse than the theft of the first key, so the operator must keep it offline. The rank needs a new key in the home record, and old devices ignore it. | The device treats both credentials the same and accepts each higher version (Section 8.6). |
 
 ## Appendix E. Change Log
 
@@ -3379,3 +3398,4 @@ since the first public version of this document.
 | CR-32 | 4.5, 5.1, 8.5, 8.8 | After a recovery, a 4.01 response ends an uplink under PREV. The conditions are in Section 8.5. A server sends no 4.01 response for an unknown context if it is not sure that its state is the present one. | The old uplinks filled the queue of the device after the first recovery. The device then sent no new uplink, and a second recovery 24 h later was necessary. In a simulation the devices returned after 48 h instead of 24 h. |
 | CR-19 | 8.5, 8.8, 9 | The time without a verified response before a 4.01 starts a recovery is `T_401`, 1 h to 24 h with the default 24 h. It was fixed to 24 h. The text names the clock, and the lower limit that follows from the reporting interval. | A device of a machine that no person carries can return earlier after its server lost its contexts. The privacy cost depends on the use of the device, so its maker decides. |
 | CR-34 | 8.6 | A `release` under CUR while the server holds NEXT deletes CUR and PREV and keeps NEXT for at most 96 h. A `release` under PREV deletes nothing. The text states the end of the open downlink requests. | A device that moved between two names of one server sent the `release` before it used the new set. The server deleted the new set, and the device needed a recovery after 24 h. |
+| Reserve key | 8.6 | The text states what a second `CRED_R` value gives after the loss and after the theft of the first key. The operator MUST keep the private key of the reserve offline. The behaviour of the device does not change. | The former text named only the change of the key. A reader could conclude that a reserve key ends the use of a stolen key. |

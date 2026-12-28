@@ -168,6 +168,12 @@ code from its production. No tool for this step exists.
 Therefore keep a copy of the private key of the server in a safe place. Keep the
 list of the credentials outside the database too.
 
+A home record can also name a second credential, the reserve key. Keep its private
+key offline. After the loss of the first key, the devices that have this record
+accept the reserve key without a visit. After a theft of the first key, the reserve
+helps less: the devices accept both keys until they get a record without the stolen
+one, and the thief can be faster ([Section 8.6](../spec.md#86-change-of-server)).
+
 ## When the name of the server changes
 
 The device stores the name of its server, but this name is not permanent. While

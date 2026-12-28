@@ -12,16 +12,26 @@
 )]
 
 use crate::api::*;
-use crate::port::{AdvSet, Request, Response};
+use crate::port::{AdvSet, PortRng, Request, Response};
 use core::ffi::c_int;
-use courier_core::coap::{Body, CODE_POST};
+use courier_core::cbor::ServerName;
+use courier_core::coap::{Body, CODE_CHANGED, CODE_POST};
+use courier_core::Instant;
+use courier_gateway::{
+    Action, BleAddr, ConnId, Event, Gateway, NetError, NetRequest, NetResponse, NetResult,
+};
 use courier_security::cred::{self, StaticKey};
-use std::collections::BTreeMap;
+use courier_server::{Server, SyncReply};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Mutex;
 
 static STORE: Mutex<BTreeMap<(u8, u32), Vec<u8>>> = Mutex::new(BTreeMap::new());
 static ADV: Mutex<Vec<AdvSet>> = Mutex::new(Vec::new());
 static NESTED: Mutex<Vec<c_int>> = Mutex::new(Vec::new());
+/// Notifications of the device, and its wish to end the connection.
+static FRAMES: Mutex<VecDeque<Vec<u8>>> = Mutex::new(VecDeque::new());
+static HANG_UP: AtomicBool = AtomicBool::new(false);
 static RNG: Mutex<u64> = Mutex::new(0x9e37_79b9_7f4a_7c15);
 
 /// Test generator. Predictable. Never use outside of tests.
@@ -100,12 +110,16 @@ extern "C" fn courier_port_ble_rotate_address() -> c_int {
 }
 
 #[no_mangle]
-extern "C" fn courier_port_ble_notify(_frame: *const u8, _len: usize) -> c_int {
+extern "C" fn courier_port_ble_notify(frame: *const u8, len: usize) -> c_int {
+    // SAFETY: the stack passes a valid buffer of `len` bytes.
+    let frame = unsafe { core::slice::from_raw_parts(frame, len) }.to_vec();
+    FRAMES.lock().unwrap().push_back(frame);
     0
 }
 
 #[no_mangle]
 extern "C" fn courier_port_ble_disconnect() -> c_int {
+    HANG_UP.store(true, Relaxed);
     0
 }
 
@@ -366,6 +380,7 @@ fn life_cycle_through_the_c_interface() {
     }
     let n = unsafe { courier_rs_credential(cred_i.as_mut_ptr(), cred_i.len()) };
     assert!(n > 0);
+    let info_len = n as usize;
     let info = cred::parse(&cred_i[..n as usize]).expect("CRED_I is a CCS");
     assert_eq!(info.kid.len(), 8);
     assert_eq!(
@@ -390,6 +405,9 @@ fn life_cycle_through_the_c_interface() {
     let cred_r_len = server.ccs("iot.example.com", &[1], &mut cred_r).unwrap();
     let name = b"iot.example.com";
     let mut binding = 0xffu8;
+    let reserve_key = StaticKey::generate(&mut rng);
+    let (mut reserve, reserve_len);
+    reserve = [0u8; 190];
     unsafe {
         assert_eq!(
             courier_rs_bind(
@@ -415,18 +433,45 @@ fn life_cycle_through_the_c_interface() {
             ),
             E_INVALID
         );
+        // The binding gets a reserve credential. A bad reserve changes nothing.
+        let n = reserve_key.ccs("reserve", &[2], &mut reserve).unwrap();
+        reserve_len = n;
+        let first = &cred_r[..cred_r_len];
         assert_eq!(
-            courier_rs_bind(
+            courier_rs_bind2(
                 30,
                 name.as_ptr(),
                 name.len(),
-                cred_r.as_ptr(),
-                cred_r_len,
+                first.as_ptr(),
+                first.len(),
+                core::ptr::null(),
+                7,
                 1,
-                &mut binding
+                &mut binding,
             ),
-            0
+            E_INVALID,
+            "a length without a pointer"
         );
+        for (second, want) in [
+            (first, E_INVALID),
+            (&reserve[..n - 1], E_INVALID),
+            (&reserve[..0], E_INVALID),
+            (&reserve[..n], 0),
+        ] {
+            assert_eq!(status().bindings, 0);
+            let r = courier_rs_bind2(
+                30,
+                name.as_ptr(),
+                name.len(),
+                first.as_ptr(),
+                first.len(),
+                second.as_ptr(),
+                second.len(),
+                1,
+                &mut binding,
+            );
+            assert_eq!(r, want, "{} bytes", second.len());
+        }
     }
     assert_eq!(courier_rs_set_recovery_after_401(0), E_INVALID);
     assert_eq!(courier_rs_set_recovery_after_401(25), E_INVALID);
@@ -486,6 +531,196 @@ fn life_cycle_through_the_c_interface() {
         );
     }
     assert_ne!(id, u32::MAX);
+
+    // The stored record has both credentials.
+    let (first, second) = (&cred_r[..cred_r_len], &reserve[..reserve_len]);
+    let has = |part: &[u8]| {
+        let store = STORE.lock().unwrap();
+        store
+            .values()
+            .any(|v| v.windows(part.len()).any(|w| w == part))
+    };
+    assert!(has(first) && has(second));
+
+    // The device makes a handshake with the first key. Then the server has only the reserve key
+    // and no context: the device returns with a second handshake.
+    let mut now = 1_000;
+    let mut a = Peer::new(server, first, &cred_i[..info_len]);
+    assert!(a.run(&mut now, 600_000), "no handshake with the first key");
+    assert_eq!(status().active, 1);
+    assert_eq!(courier_rs_set_recovery_after_401(1), 0);
+    let mut b = Peer::new(reserve_key, second, &cred_i[..info_len]);
+    let n = unsafe { courier_rs_send(now, 0, CODE_POST, body.as_ptr(), n as usize, 0, &mut id) };
+    assert_eq!(n, 0);
+    assert!(
+        b.run(&mut now, 6 * 3_600_000),
+        "no handshake with the reserve key"
+    );
+}
+
+struct PeerApp;
+
+impl courier_server::Application for PeerApp {
+    fn uplink(
+        &mut self,
+        _: Instant,
+        _: courier_server::UplinkRequest<'_>,
+    ) -> courier_server::AppResponse {
+        courier_server::AppResponse {
+            code: CODE_CHANGED,
+            body: Vec::new(),
+        }
+    }
+    fn downlink_done(
+        &mut self,
+        _: Instant,
+        _: courier_server::RequestHandle,
+        _: courier_server::DownlinkResult<'_>,
+    ) {
+    }
+}
+
+/// A gateway and a server beside the device of the C interface.
+struct Peer {
+    gateway: Gateway<PortRng>,
+    server: Server<PortRng>,
+    device: courier_server::DeviceId,
+    conn: Option<ConnId>,
+    conns: u64,
+}
+
+impl Peer {
+    fn new(static_key: StaticKey, cred_r: &[u8], cred_i: &[u8]) -> Peer {
+        let name = ServerName::new("iot.example.com").unwrap();
+        let identity = courier_server::Identity {
+            static_key,
+            cred_r: cred_r.to_vec(),
+        };
+        let mut server = Server::new(courier_server::Config::new(name), identity, PortRng);
+        let device = server.add_device(cred_i).unwrap();
+        Peer {
+            gateway: Gateway::new(courier_gateway::Config::default(), PortRng),
+            server,
+            device,
+            conn: None,
+            conns: 0,
+        }
+    }
+
+    /// Runs until the server has a context of the device. The clock is virtual.
+    fn run(&mut self, now: &mut u64, limit: u64) -> bool {
+        let end = *now + limit;
+        self.gateway_event(*now, Event::Online(true));
+        while *now < end {
+            *now += 100;
+            assert_eq!(event(*now, EV_TICK), 0);
+            self.server.tick(Instant::from_millis(*now), &mut PeerApp);
+            self.gateway_event(*now, Event::Tick);
+            if self.conn.is_none() {
+                let sets = ADV.lock().unwrap().clone();
+                for (i, s) in sets.iter().enumerate() {
+                    self.gateway_event(
+                        *now,
+                        Event::Advertisement {
+                            addr: BleAddr([i as u8; 6]),
+                            data: &s.data[..usize::from(s.len)],
+                            rssi: None,
+                            connectable: s.connectable == 1,
+                        },
+                    );
+                }
+            }
+            self.link(*now);
+            if self.server.device_status(&self.device).unwrap().has_context {
+                self.hang_up(*now);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Moves the notifications of the device to the gateway.
+    fn link(&mut self, now: u64) {
+        while let Some(conn) = self.conn {
+            let Some(data) = FRAMES.lock().unwrap().pop_front() else {
+                break;
+            };
+            self.gateway_event(now, Event::Frame { conn, data: &data });
+        }
+        if HANG_UP.swap(false, Relaxed) {
+            self.hang_up(now);
+        }
+    }
+
+    fn hang_up(&mut self, now: u64) {
+        FRAMES.lock().unwrap().clear();
+        if let Some(conn) = self.conn.take() {
+            assert_eq!(event(now, EV_DISCONNECTED), 0);
+            self.gateway_event(now, Event::Disconnected { conn });
+        }
+    }
+
+    fn gateway_event(&mut self, now: u64, e: Event<'_>) {
+        let mut actions = Vec::new();
+        self.gateway
+            .handle(Instant::from_millis(now), e, &mut actions);
+        for action in actions {
+            match action {
+                Action::Connect { addr } => {
+                    self.conns += 1;
+                    let conn = ConnId(self.conns);
+                    self.conn = Some(conn);
+                    assert_eq!(event(now, EV_CONNECTED), 0);
+                    unsafe {
+                        let r = courier_rs_event(
+                            now,
+                            EV_NOTIFICATIONS_ENABLED,
+                            247,
+                            core::ptr::null(),
+                            0,
+                        );
+                        assert_eq!(r, 0);
+                    }
+                    let att_mtu = 247;
+                    self.gateway_event(
+                        now,
+                        Event::Connected {
+                            addr,
+                            conn,
+                            att_mtu,
+                        },
+                    );
+                }
+                Action::Write { conn, frame, .. } => {
+                    let r =
+                        unsafe { courier_rs_event(now, EV_FRAME, 0, frame.as_ptr(), frame.len()) };
+                    assert_eq!(r, 0);
+                    self.gateway_event(now, Event::WritesDone { conn });
+                }
+                Action::Disconnect { .. } => self.hang_up(now),
+                Action::Net { id, request } => {
+                    let result = self.net(now, request);
+                    self.gateway_event(now, Event::Net { id, result });
+                }
+            }
+        }
+    }
+
+    fn net(&mut self, now: u64, request: NetRequest) -> NetResult {
+        match request {
+            NetRequest::Consent { .. } => Ok(NetResponse::Consent(self.server.consent())),
+            NetRequest::Sync { body, .. } => {
+                let b = body.encode().unwrap();
+                let source = std::net::Ipv4Addr::LOCALHOST.into();
+                let now = Instant::from_millis(now);
+                match self.server.sync(now, source, &b, &mut PeerApp) {
+                    SyncReply::Ok(r) => Ok(NetResponse::Sync(r)),
+                    _ => Err(NetError::Rejected),
+                }
+            }
+            _ => Err(NetError::Failed),
+        }
+    }
 }
 
 #[test]
