@@ -497,7 +497,7 @@ fn server_that_lost_its_contexts() {
     w.run(HOUR);
     assert_eq!(w.results(0, b"after recovery"), [re(b"after recovery")]);
     assert_eq!(w.downlink_results(0, h), [did(b"back")]);
-    // The uplink under the lost context never arrives. The device reports that after 72 h.
+    // The uplink under the lost context never arrives, and the device reports that.
     w.run(hours(80));
     assert_eq!(w.results(0, b"old context"), [Outcome::Ended]);
     assert_eq!(w.received(0, 0), [b"after recovery"]);

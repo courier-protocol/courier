@@ -167,11 +167,12 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
     }
 
     /// An unprotected 4.01 is only a hint for the recovery. It counts if the device verified no
-    /// response on this binding in the last 24 h (Section 8.5).
+    /// response on this binding for `T_401` (Section 8.5).
     fn on_unauthorized(&mut self, b: usize) {
-        let op = self.op();
+        let verified = self.bindings[b].as_ref().map(|x| x.meta.last_verified);
+        let silent = verified.is_some_and(|v| self.silent_for_401(v));
         if let Some(x) = self.bindings[b].as_mut().filter(|x| x.is_active()) {
-            x.recover |= op.since(x.meta.last_verified) >= RECOVERY_AFTER_401_SILENCE;
+            x.recover |= silent;
         }
     }
 

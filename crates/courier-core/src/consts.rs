@@ -172,7 +172,10 @@ pub const KEY_UPDATE_INTERVAL: Duration = Duration::from_hours(30 * 24);
 pub const PREV_RETENTION: Duration = Duration::from_hours(96);
 pub const RECOVERY_SILENCE: Duration = Duration::from_hours(7 * 24);
 pub const RECOVERY_ACKED_UPLINKS: u32 = 20;
-pub const RECOVERY_AFTER_401_SILENCE: Duration = Duration::from_hours(24);
+/// `T_401`: default, and the range in which the maker of a device can set it.
+pub const RECOVERY_AFTER_401: Duration = Duration::from_hours(24);
+pub const RECOVERY_AFTER_401_MIN: Duration = Duration::from_hours(1);
+pub const RECOVERY_AFTER_401_MAX: Duration = Duration::from_hours(24);
 pub const RECOVERY_MIN_INTERVAL: Duration = Duration::from_hours(24);
 pub const SERVER_CHANGE_TIMEOUT: Duration = Duration::from_hours(14 * 24);
 pub const CLAIM_WINDOW: Duration = Duration::from_secs(120);

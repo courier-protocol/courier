@@ -70,7 +70,10 @@ pub struct RsConfig {
     pub profile: u8,
     /// 1 = the device takes part in blob transfer.
     pub blob: u8,
-    pub reserved: [u8; 2],
+    /// Hours without a verified response after which a 4.01 starts a recovery, 1 to 24 (Section
+    /// 8.5). 0 selects the default of 24.
+    pub recovery_after_401_h: u8,
+    pub reserved: u8,
     /// Interval of the control request in seconds. 0 selects the default of 24 h.
     pub control_interval_s: u32,
 }
@@ -192,6 +195,11 @@ pub unsafe extern "C" fn courier_rs_init(config: *const RsConfig) -> c_int {
             Duration::from_secs(u64::from(c.control_interval_s))
         } else {
             default.control_interval
+        },
+        recovery_after_401: match c.recovery_after_401_h {
+            0 => default.recovery_after_401,
+            h @ 1..=24 => Duration::from_hours(u64::from(h)),
+            _ => return E_INVALID,
         },
     };
     let created = instance::create(|| State {
@@ -582,6 +590,20 @@ pub unsafe extern "C" fn courier_rs_bind(
         *out = binding;
     }
     r
+}
+
+/// Changes `recovery_after_401_h` of `RsConfig`: 1 to 24 hours. The device forgets the value in a
+/// restart.
+#[no_mangle]
+pub extern "C" fn courier_rs_set_recovery_after_401(hours: u8) -> c_int {
+    if !(1..=24).contains(&hours) {
+        return E_INVALID;
+    }
+    with_state(|s| {
+        s.device
+            .set_recovery_after_401(Duration::from_hours(u64::from(hours)));
+        0
+    })
 }
 
 /// Writes the state for diagnostics.

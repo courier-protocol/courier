@@ -456,6 +456,65 @@ fn unprotected_4_01_is_a_hint_only_after_24_h() {
     assert_eq!(w.ble.sets.len(), 2);
 }
 
+/// An active device with the setting `t_401`. The server loses its contexts. Returns the 4.01 for a
+/// waiting uplink. The device verified a response just now.
+fn waits_with(t_401: Duration) -> (World, Vec<u8>) {
+    let mut s = server("iot.example.com");
+    let mut w = World::active(&mut s);
+    w.config.recovery_after_401 = t_401;
+    w.reboot();
+    w.advance(hours(1));
+    w.online(&mut [&mut s]);
+    w.advance(ms(100_000));
+    w.send(B0, b"x");
+    let up = w.offline();
+    (w, unauthorized(up.last().unwrap()))
+}
+
+fn starts_recovery(w: &mut World, hint: &[u8]) -> bool {
+    w.deliver(0, &[hint.to_vec()]);
+    w.dev.core.bindings[0].as_ref().unwrap().hs.is_some()
+}
+
+/// The device limits `T_401` to 1 h to 24 h.
+#[test]
+fn limits_of_t_401() {
+    for (t_401, hour) in [(0, 1), (1, 1), (4, 4), (24, 24), (1000, 24)] {
+        let (mut w, hint) = waits_with(hours(t_401));
+        w.advance(ms(hour * 3_600_000 - 900_000));
+        assert!(!starts_recovery(&mut w, &hint), "{t_401} h: too early");
+        w.advance(ms(1_800_000));
+        assert!(starts_recovery(&mut w, &hint), "{t_401} h: too late");
+    }
+}
+
+/// After a start the time of operation is up to 4 h ahead. This time does not count for `T_401`.
+#[test]
+fn t_401_and_a_restart() {
+    let (mut w, hint) = waits_with(hours(1));
+    w.advance(ms(600_000));
+    w.reboot();
+    w.advance(ms(100_000));
+    assert!(!starts_recovery(&mut w, &hint));
+    w.advance(ms(3_600_000));
+    assert!(starts_recovery(&mut w, &hint));
+}
+
+/// A device that starts more often than `T_401` recovers when its estimate reaches 24 h.
+#[test]
+fn a_device_that_starts_often_recovers() {
+    let (mut w, hint) = waits_with(hours(4));
+    let mut runs = 0;
+    while !starts_recovery(&mut w, &hint) {
+        w.reboot();
+        w.advance(hours(2));
+        runs += 1;
+        assert!(runs < 13, "no recovery in 24 h");
+    }
+    // At most 6 h of estimate per run of 2 h.
+    assert!(runs >= 4, "{runs} runs");
+}
+
 #[test]
 fn a_false_recovery_keeps_the_current_context() {
     let mut s = server("iot.example.com");

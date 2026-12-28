@@ -675,7 +675,7 @@ pub struct World {
     pub ticks: usize,
     /// EIDs per address: an address never shows two values of one entry kind.
     pub eids: BTreeMap<u32, Vec<Vec<u8>>>,
-    config: Config,
+    pub config: Config,
     last_sets: Vec<Advertising>,
 }
 

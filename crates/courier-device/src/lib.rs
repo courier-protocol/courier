@@ -61,6 +61,13 @@ pub struct Config {
     pub blob: bool,
     /// Interval of the control request without other traffic (Section 3.3: 24 h to 7 days).
     pub control_interval: Duration,
+    /// `T_401`: time without a verified response after which a 4.01 starts a recovery
+    /// (Section 8.5: 1 h to 24 h). A shorter time restores the connection to a server that lost
+    /// its contexts earlier. It also lets a gateway cause a handshake with a forged 4.01 earlier,
+    /// and the device shows a constant `EID_hs` during the handshake (Section 8.9). The value
+    /// should not be below the time in which the device expects a verified response, or else each
+    /// 4.01 starts a recovery (Section 8.8).
+    pub recovery_after_401: Duration,
 }
 
 impl Default for Config {
@@ -69,6 +76,7 @@ impl Default for Config {
             profile: Profile::L,
             blob: false,
             control_interval: courier_core::consts::CONTROL_IDLE_INTERVAL,
+            recovery_after_401: courier_core::consts::RECOVERY_AFTER_401,
         }
     }
 }
@@ -400,6 +408,11 @@ impl<S: Storage, R: RngCore + CryptoRng> Device<S, R> {
     /// Writes the identity at manufacture.
     pub fn provision_identity(&mut self, identity: &Identity) -> Result<(), Error> {
         self.core.provision_identity(identity)
+    }
+
+    /// Changes [`Config::recovery_after_401`], for example with the reporting interval.
+    pub fn set_recovery_after_401(&mut self, t_401: Duration) {
+        self.core.config.recovery_after_401 = t_401;
     }
 
     /// Creates a binding from a home record at manufacture or installation. The next event starts

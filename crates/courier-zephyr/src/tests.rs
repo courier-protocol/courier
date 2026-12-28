@@ -318,8 +318,15 @@ fn life_cycle_through_the_c_interface() {
     let config = RsConfig {
         profile: 0,
         blob: 0,
-        reserved: [0; 2],
+        recovery_after_401_h: 25,
+        reserved: 0,
         control_interval_s: 0,
+    };
+    // SAFETY: the pointer describes a live value.
+    assert_eq!(unsafe { courier_rs_init(&config) }, E_INVALID);
+    let config = RsConfig {
+        recovery_after_401_h: 4,
+        ..config
     };
     // SAFETY (all blocks of this test): the pointers describe live local values of the stated
     // length.
@@ -421,6 +428,9 @@ fn life_cycle_through_the_c_interface() {
             0
         );
     }
+    assert_eq!(courier_rs_set_recovery_after_401(0), E_INVALID);
+    assert_eq!(courier_rs_set_recovery_after_401(25), E_INVALID);
+    assert_eq!(courier_rs_set_recovery_after_401(24), 0);
     assert_eq!(binding, 0);
     assert_eq!(status().bindings, 1);
 

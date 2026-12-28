@@ -2366,7 +2366,29 @@ holds a context the server lost starts an unprotected handshake
 - 7 days passed in which at least 20 uplinks got an ACK from a gateway
   and the device verified no response, or
 - the device received an unprotected 4.01 response to an uplink and
-  verified no response on this binding in the last 24 h.
+  verified no response on this binding for the time `T_401`.
+
+The maker of the device sets `T_401`. The value MUST be at least 1 h and
+at most 24 h. The default is 24 h. A shorter time restores the
+connection to a server that lost its contexts earlier. It also gives a
+gateway with a forged 4.01 response an earlier start of a handshake (see
+below).
+
+`T_401` SHOULD NOT be below the time in which the device expects a
+verified response, for example its reporting interval. A device that
+sends less often than `T_401` has no verified response in this time also
+in normal operation. The first gateway that takes an uplink can then
+start a recovery with a forged 4.01.
+
+A device does not know how long it was off, and its time of operation can
+continue up to 4 h ahead of the real time after a restart. For the
+second condition the device therefore MUST count `T_401` from the last
+verified response or from its last restart, whichever is later. A device
+that restarts more often than `T_401` would then never recover. So the
+second condition is also true when the device estimates that the last
+verified response is 24 h or more ago. This estimate SHOULD include the
+time ahead of the restarts. In both cases the recovery starts only with
+an unprotected 4.01 response, and not with the end of the time.
 
 [RFC8613] Section 8.2 lets a server send the 4.01 response when it finds
 no context. A server MUST NOT send an unprotected 4.01 response for an
@@ -2414,7 +2436,7 @@ again. A message that the application sends again MUST contain a value
 by which the server application finds duplicates, if a second processing
 does harm.
 
-A gateway that is the only contact of a device for 24 h can cause a
+A gateway that is the only contact of a device for `T_401` can cause a
 recovery with a forged 4.01. The device then shows a constant `EID_hs`
 next to its rotating EID until the handshake ends, for at most 72 h
 (Section 8.9). The attacker gains no key, because the device keeps CUR
@@ -2549,8 +2571,8 @@ had no external cryptographic review (Section 2.3).
 | Receive downlinks for a device that is not near | Possible only with a relayed or recently heard EID. The copies are OSCORE-protected and the server keeps distributing. |
 | Use up the copies for offline gateways | Limited to 2 of 8 copies per source prefix. An attacker with four prefixes can take all copies of a message for 6 h. The online path is not affected (Section 6.6). |
 | Evict pending handshake sessions in the server | Possible for an attacker with many addresses or in the same address prefix. The device can start again after 24 h and 3 offers of the combined request (Section 8.3). |
-| Start a recovery with a forged 4.01 | Possible only if the device verified no response for 24 h. The device then shows `EID_hs` for at most 72 h (Section 8.5). |
-| End uplinks with a forged 4.01 | Possible only after a recovery, for the uplinks that wait under PREV, as long as PREV exists. The attacker must be the only contact of the device for 24 h. It answers the uplinks with a forged 4.01, relays the recovery handshake to the genuine server, and answers the uplinks under PREV with a forged 4.01 again. It can repeat this once per 24 h, because at most one recovery starts in this time. The loss is final for the message: it ends some hours after the forged 4.01, and not at the end of its lifetime of up to 72 h. A gateway that only drops messages delays them until an honest gateway comes. Beside an honest gateway the attack does not start. The application learns that an uplink expired, and it decides if it sends the content again (Section 8.5). A key update does not open this attack. |
+| Start a recovery with a forged 4.01 | Possible only if the device verified no response for `T_401` (1 h to 24 h), and at most once per 24 h. The device then shows `EID_hs` for at most 72 h (Section 8.5). The limit of one recovery per 24 h does not depend on `T_401`. A device that a person carries SHOULD use 24 h. |
+| End uplinks with a forged 4.01 | Possible only after a recovery, for the uplinks that wait under PREV, as long as PREV exists. The attacker must be the only contact of the device for `T_401`. It answers the uplinks with a forged 4.01, relays the recovery handshake to the genuine server, and answers the uplinks under PREV with a forged 4.01 again. It can repeat this once per 24 h, because at most one recovery starts in this time. The loss is final for the message: it ends some hours after `T_401`, and not at the end of its lifetime of up to 72 h. A gateway that only drops messages delays them until an honest gateway comes. In a simulation of 48 h with this attacker and a `T_401` of 1 h, 3 recoveries ended 19 of 20 uplinks. Beside an honest gateway the attack does not start. The application learns that an uplink expired, and it decides if it sends the content again (Section 8.5). A key update does not open this attack. |
 | Link the messages of a device | Limited (Section 8.9). |
 | Use the gateway of another party to send traffic to a host that does not run Courier | Prevented by the consent check (Section 6.1). |
 | Use the gateway of another party to load a Courier server | Limited. A BLE node can cause sync requests with invalid uplinks and blob fetches towards a server that passed the check. The limits per session and per server name bound the volume (Sections 6.7, 7.5). The server can then throttle the address of an honest gateway. |
@@ -2700,7 +2722,8 @@ storage times, not from measurements.
 | Downlink index window and lookahead | 4 and 32 | 8.4 |
 | Key update interval | 30 days | 8.5 |
 | PREV retention | 96 h | 8.5 |
-| Recovery handshake | after 7 days and 20 uplinks, or after a 4.01 and 24 h without a verified response; at most 1 per 24 h | 8.5 |
+| Recovery handshake | after 7 days and 20 uplinks, or after a 4.01 and `T_401` without a verified response; at most 1 per 24 h | 8.5 |
+| `T_401` | 1 h to 24 h, default 24 h, set by the maker of the device | 8.5 |
 | Change of server | 14 days | 8.6 |
 | Claim window | 120 s, 3 handshakes | 8.7 |
 
@@ -3342,3 +3365,4 @@ since the first public version of this document.
 | CR-33 | 3.3, 8.4 | A device SHOULD queue a control request when an application uplink waits for an index. | A device that deleted 56 uplinks before their responses arrived sent nothing for up to 7 days. |
 | CR-01 | 5.4, 6.4 | Step 3 records the request and stores the response in one atomic write. The response leaves the receiver only after the write succeeded. An application that does not declare its effects as part of the write gets the request after the record, as before. Status 1 also covers a failed write. The former text recorded the request first and stored the response later in all cases. | A server that stopped between the two writes lost the uplink for its application, and the device never got a response. |
 | CR-32 | 4.5, 5.1, 8.5, 8.8 | After a recovery, a 4.01 response ends an uplink under PREV. The conditions are in Section 8.5. A server sends no 4.01 response for an unknown context if it is not sure that its state is the present one. | The old uplinks filled the queue of the device after the first recovery. The device then sent no new uplink, and a second recovery 24 h later was necessary. In a simulation the devices returned after 48 h instead of 24 h. |
+| CR-19 | 8.5, 8.8, 9 | The time without a verified response before a 4.01 starts a recovery is `T_401`, 1 h to 24 h with the default 24 h. It was fixed to 24 h. The text names the clock, and the lower limit that follows from the reporting interval. | A device of a machine that no person carries can return earlier after its server lost its contexts. The privacy cost depends on the use of the device, so its maker decides. |

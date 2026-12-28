@@ -35,6 +35,8 @@ const CONTEXT_PAUSE: Duration = Duration::from_hours(1);
 const DRIVER_RETRY: Duration = Duration::from_secs(10);
 /// The time of the last verified response is written at most once per this period.
 const VERIFIED_GRANULARITY: Duration = Duration::from_hours(1);
+/// Silence after which the device stores each change of the count of acknowledged uplinks.
+const ACK_COUNT_STORED_AFTER: Duration = Duration::from_hours(24);
 /// Identifier of the home record of an unfinished local claim in [`Area::Binding`].
 const CLAIM_INTENT: u32 = 0x100;
 
@@ -108,6 +110,8 @@ pub(crate) struct Core<S, R> {
     pub buf: Buffers,
     /// The state in RAM is valid.
     pub loaded: bool,
+    /// Time of operation at the last load of the state.
+    started: Instant,
     reload_at: Option<Instant>,
     /// The caller changed the state without an event.
     dirty: bool,
@@ -141,6 +145,7 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
                 c: [0; BUF],
             },
             loaded: false,
+            started: Instant::ZERO,
             reload_at: None,
             dirty: false,
             handshake_retry: Instant::ZERO,
@@ -323,6 +328,7 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
             period_start: self.now,
             retry: None,
         });
+        self.started = self.op();
 
         if let Some(home) = intent {
             self.finish_claim(home)?;
@@ -774,6 +780,22 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
             .clamp(CONTROL_IDLE_INTERVAL, CONTROL_IDLE_INTERVAL_MAX)
     }
 
+    /// True if a 4.01 starts a recovery (Section 8.5). `verified`: time of the last verified
+    /// response.
+    ///
+    /// The time of operation is up to 4 h ahead after each start, because the device does not
+    /// know how long it was off. So `T_401` counts only in the present run. The estimate counts
+    /// for the maximum of 24 h, so that a device that starts often recovers too.
+    pub(crate) fn silent_for_401(&self, verified: Instant) -> bool {
+        let t_401 = self
+            .config
+            .recovery_after_401
+            .clamp(RECOVERY_AFTER_401_MIN, RECOVERY_AFTER_401_MAX);
+        let op = self.op();
+        op.since(verified.max(self.started)) >= t_401
+            || op.since(verified) >= RECOVERY_AFTER_401_MAX
+    }
+
     /// `ctl-up` of a binding at this moment.
     pub fn ctl_up(&self, b: usize) -> CtlUp {
         CtlUp {
@@ -975,7 +997,7 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
             x.meta.acked = x.meta.acked.saturating_add(1);
             // The count matters only after a long silence. Before that a loss in a reboot has no
             // effect, and the device saves the write.
-            if op.since(x.meta.last_verified) >= RECOVERY_AFTER_401_SILENCE {
+            if op.since(x.meta.last_verified) >= ACK_COUNT_STORED_AFTER {
                 let _ = x.store(b, &mut self.storage);
             }
         }

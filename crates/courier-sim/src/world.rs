@@ -285,11 +285,14 @@ pub struct World {
     range: BTreeMap<(usize, usize), BleLink>,
     next_link: u64,
     pub steps: usize,
+    /// `T_401` of the devices, for new devices and after a reboot.
+    pub recovery_after_401: Duration,
 }
 
 fn address(dev: usize, n: u32) -> BleAddr {
     let n = n.to_be_bytes();
-    BleAddr([0x40 | dev as u8, 0, n[0], n[1], n[2], n[3]])
+    let d = (dev as u16).to_be_bytes();
+    BleAddr([0x40 | d[0], d[1], n[0], n[1], n[2], n[3]])
 }
 
 /// Destination of a request.
@@ -326,6 +329,15 @@ impl World {
             range: BTreeMap::new(),
             next_link: 0,
             steps: 0,
+            recovery_after_401: courier_core::consts::RECOVERY_AFTER_401,
+        }
+    }
+
+    fn device_config(&self) -> courier_device::Config {
+        courier_device::Config {
+            blob: true,
+            recovery_after_401: self.recovery_after_401,
+            ..Default::default()
         }
     }
 
@@ -445,7 +457,7 @@ impl World {
             claim_code_hash: [0; 32],
             claim_permission: false,
         };
-        let mut dev = Device::new(device_config(), MemStorage::new(), r);
+        let mut dev = Device::new(self.device_config(), MemStorage::new(), r);
         dev.provision_identity(&identity).expect("empty storage");
         self.devices.push(DeviceNode {
             dev,
@@ -679,9 +691,10 @@ impl World {
         }
         self.devices[dev].boots += 1;
         let r = self.party_rng(3, dev, self.devices[dev].boots);
+        let config = self.device_config();
         let node = &mut self.devices[dev];
         let storage = std::mem::take(node.dev.storage_mut());
-        node.dev = Device::new(device_config(), storage, r);
+        node.dev = Device::new(config, storage, r);
         node.booted = self.now;
         node.radio.sets.clear();
         // A private address is random after a reboot.
@@ -1360,12 +1373,5 @@ impl World {
                 }
             }
         }
-    }
-}
-
-fn device_config() -> courier_device::Config {
-    courier_device::Config {
-        blob: true,
-        ..Default::default()
     }
 }
