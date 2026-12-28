@@ -2483,6 +2483,18 @@ Special cases:
   device, the device adopts the record and continues with step 5.
 - The server that answers a `release` deletes the context sets of the
   device. It keeps the stored response for the time of Section 5.4.
+- If the server receives a `release` under CUR while it holds NEXT, it
+  MUST delete CUR and PREV, and it MUST keep NEXT. The device can have
+  bound itself to the same server again, for example under a second name
+  of the server, and it has not used the new context set yet. NEXT can
+  also come from a key update that the device did not complete. The
+  server therefore MUST delete a NEXT that stays without CUR for 96 h
+  after the `release`.
+- A `release` under PREV MUST NOT delete a context set. It belongs to an
+  earlier change. PREV ends as in Section 8.5.
+- The open downlink requests under a deleted context set end. The server
+  reports this to its application, which decides if it sends them again
+  under the new context set.
 
 The old server holds only the public key of the device. After the change
 it cannot impersonate the device and cannot read its traffic.
@@ -3366,3 +3378,4 @@ since the first public version of this document.
 | CR-01 | 5.4, 6.4 | Step 3 records the request and stores the response in one atomic write. The response leaves the receiver only after the write succeeded. An application that does not declare its effects as part of the write gets the request after the record, as before. Status 1 also covers a failed write. The former text recorded the request first and stored the response later in all cases. | A server that stopped between the two writes lost the uplink for its application, and the device never got a response. |
 | CR-32 | 4.5, 5.1, 8.5, 8.8 | After a recovery, a 4.01 response ends an uplink under PREV. The conditions are in Section 8.5. A server sends no 4.01 response for an unknown context if it is not sure that its state is the present one. | The old uplinks filled the queue of the device after the first recovery. The device then sent no new uplink, and a second recovery 24 h later was necessary. In a simulation the devices returned after 48 h instead of 24 h. |
 | CR-19 | 8.5, 8.8, 9 | The time without a verified response before a 4.01 starts a recovery is `T_401`, 1 h to 24 h with the default 24 h. It was fixed to 24 h. The text names the clock, and the lower limit that follows from the reporting interval. | A device of a machine that no person carries can return earlier after its server lost its contexts. The privacy cost depends on the use of the device, so its maker decides. |
+| CR-34 | 8.6 | A `release` under CUR while the server holds NEXT deletes CUR and PREV and keeps NEXT for at most 96 h. A `release` under PREV deletes nothing. The text states the end of the open downlink requests. | A device that moved between two names of one server sent the `release` before it used the new set. The server deleted the new set, and the device needed a recovery after 24 h. |

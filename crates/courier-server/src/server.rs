@@ -1701,7 +1701,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             let lost = self.lost.len();
             let cur = self.devices.get(&key)?.contexts.set(Role::Cur);
             if release && cur.is_some_and(|(id, _)| id == slot.0) {
-                ops.extend(self.release_device(key));
+                ops.extend(self.release_device(now, key));
             }
             if self.db.commit(ops).is_err() {
                 // The memory is ahead of the storage, in more than the contexts. The server
@@ -1882,10 +1882,14 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
     /// Deletes the context sets of a device that released its binding, and keeps the stored
     /// responses (Section 8.6).
     ///
+    /// NEXT stays: the device can have bound itself to this server again, for example under a
+    /// second name of the server, and it has not used the new set yet. If NEXT comes from a key
+    /// update that the device did not complete, it ends after 96 h.
+    ///
     /// SPEC-GAP: a gateway can hold a `release` back until the device has bound itself to this
     /// server again. The caller therefore ignores a `release` under PREV. PREV ends after 96 h
     /// without it. The text covers no such case.
-    fn release_device(&mut self, key: DevKey) -> Vec<Op> {
+    fn release_device(&mut self, now: Instant, key: DevKey) -> Vec<Op> {
         let pending = self.pending_key_updates(key);
         let mut ops: Vec<_> = pending
             .iter()
@@ -1894,27 +1898,40 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         let Some(dev) = self.devices.get_mut(&key) else {
             return ops;
         };
-        let kept = dev.retained(key, |_| true);
+        let next = dev.contexts.set(Role::Next).map(|(id, _)| id);
+        let ends = |s: SetId| Some(s) != next;
+        let kept = dev.retained(key, ends);
         ops.extend(retained_ops(&kept));
-        ops.extend(
-            std::mem::take(&mut dev.processed)
-                .iter()
-                .map(|s| Op::Delete {
+        dev.processed.retain(|s| {
+            if ends(s.0) {
+                ops.push(Op::Delete {
                     key: uplink_key(key, *s),
-                }),
-        );
-        dev.tickets.clear();
-        dev.late.clear();
-        dev.contexts = ServerContexts::new();
-        ops.push(Op::Expect {
-            key: Key::Contexts(key),
-            value: dev.stored.take(),
+                });
+            }
+            !ends(s.0)
         });
-        ops.push(Op::Delete {
-            key: Key::Contexts(key),
-        });
-        // The set numbers start again. No request may refer to an old one.
-        let slots: Vec<Slot> = dev.requests.keys().copied().collect();
+        dev.tickets.retain(|(s, _), _| !ends(*s));
+        dev.late.retain(|(s, _), _| !ends(*s));
+        // Without NEXT the set numbers start again. No request may refer to an old one.
+        let slots: Vec<Slot> = dev
+            .requests
+            .keys()
+            .filter(|(s, _)| ends(*s))
+            .copied()
+            .collect();
+        if next.is_some() {
+            dev.contexts.keep_only_next(now);
+            ops.extend(self.save_contexts(key));
+        } else {
+            dev.contexts = ServerContexts::new();
+            ops.push(Op::Expect {
+                key: Key::Contexts(key),
+                value: dev.stored.take(),
+            });
+            ops.push(Op::Delete {
+                key: Key::Contexts(key),
+            });
+        }
         for slot in slots {
             if let Some(q) = self.take_request(key, slot) {
                 ops.push(Op::Delete {

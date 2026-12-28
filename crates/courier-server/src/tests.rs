@@ -2236,6 +2236,89 @@ fn release_under_prev_deletes_nothing() {
     w.control(&mut d);
 }
 
+/// One server has two names, and the device moves from one to the other (Section 8.6). It sends
+/// the `release` under the old set, before it uses the new one.
+#[test]
+fn release_before_the_first_use_of_a_new_set_keeps_it() {
+    let mut w = World::new();
+    let mut d = w.enrol(1);
+    let h = w.send(&d, b"y").unwrap();
+    d.ctl.release = true;
+    let old = d.ctl();
+    let old_eid = d.eid();
+    d.ctl.release = false;
+    let m = w.combined(&mut d);
+    let a = w.up(eid(1), &m);
+    d.activate(w.now, &a.msg.unwrap());
+    let r = w.up(old_eid, &old.msg).msg.unwrap();
+    assert_eq!(d.open(&old, &r).unwrap().0, CODE_CHANGED);
+    // The request of the old binding ends, and the server cannot send until the first use.
+    assert_eq!(w.app.done, [(h, Done::Deleted)]);
+    assert!(!w.s.device_status(&d.id).unwrap().has_context);
+    assert_eq!(w.send(&d, b"y"), Err(Error::NoContext));
+    w.check();
+    w.restart();
+    // A copy of the release changes nothing.
+    assert_eq!(rest(&w.up(old_eid, &old.msg).msg.unwrap()), rest(&r));
+    // The new set works without another handshake, also long after the release.
+    w.at(Duration::from_hours(95));
+    w.control(&mut d);
+    w.at(Duration::from_hours(300));
+    let u = d.data(b"x");
+    let a = w.up(d.eid(), &u.msg).msg.unwrap();
+    assert!(d.open(&u, &a).is_some());
+    w.send(&d, b"y").unwrap();
+    w.check();
+}
+
+/// The device leaves the server while a key update is open: the server has NEXT, and the device
+/// did not get the response to the combined request.
+#[test]
+fn release_with_an_open_key_update() {
+    let mut w = World::new();
+    let mut d = w.enrol(1);
+    let h = w.send(&d, b"y").unwrap();
+    let eid_now = d.eid();
+    let m = w.key_update_combined(&mut d);
+    assert!(w.up(eid(1), &m).msg.is_some());
+    d.ctl.release = true;
+    let r = d.ctl();
+    let answer = w.up(eid_now, &r.msg).msg.unwrap();
+    assert_eq!(d.open(&r, &answer).unwrap().0, CODE_CHANGED);
+    assert_eq!(w.app.done, [(h, Done::Deleted)]);
+    let key = to_key(&d.id).unwrap();
+    let sets = |w: &World| w.s.devices[&key].contexts.key_sets().count();
+    assert_eq!(sets(&w), 1);
+    w.restart();
+    w.at(Duration::from_hours(95));
+    w.sync(&SyncRequest::default());
+    assert_eq!(sets(&w), 1);
+    w.at(Duration::from_hours(1));
+    w.sync(&SyncRequest::default());
+    assert_eq!(sets(&w), 0);
+    let status = w.s.device_status(&d.id).unwrap();
+    assert!(!status.has_context && status.open_requests == 0);
+    w.check();
+    // The device can bind itself again. The new set has no end, also if it replaces a NEXT that
+    // had one.
+    d.ctl.release = false;
+    w.handshake(&mut d);
+    let m = w.combined(&mut d);
+    w.up(eid(1), &m);
+    d.ctl.release = true;
+    let r = d.ctl();
+    assert!(w.up(d.eid(), &r.msg).msg.is_some());
+    d.ctl.release = false;
+    w.at(HOUR);
+    let m = w.combined(&mut d);
+    let a = w.up(eid(1), &m);
+    d.activate(w.now, &a.msg.unwrap());
+    w.at(Duration::from_hours(200));
+    w.sync(&SyncRequest::default());
+    w.control(&mut d);
+    w.send(&d, b"z").unwrap();
+}
+
 #[test]
 fn control_requests_and_home_record() {
     let mut w = World::new();

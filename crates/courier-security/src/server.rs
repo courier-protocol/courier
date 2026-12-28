@@ -421,6 +421,10 @@ impl ServerContexts {
         }
         let mut new = self.state.clone();
         let id = SetId(new.counter);
+        if new.sets.iter().skip(1).all(Option::is_none) {
+            // The device came back with a new handshake. An earlier release has no effect on it.
+            new.prev_since = Instant::ZERO;
+        }
         new.counter = new.counter.checked_add(1).ok_or(ServerError::Exhausted)?;
         new.sets[Role::Next as usize] = Some(ServerSet {
             id,
@@ -664,6 +668,29 @@ impl ServerContexts {
 
     // --- Time ------------------------------------------------------------------------------
 
+    /// Deletes CUR and PREV with their processed uplinks, and keeps NEXT and the counter of the sets.
+    /// For a device that releases its binding while NEXT exists (Section 8.6). [`Self::expire`]
+    /// deletes NEXT 96 h after `now` if the device does not use it until then.
+    ///
+    /// The server stores [`Self::to_bytes`] afterwards. The open downlink requests of the deleted
+    /// sets end.
+    pub fn keep_only_next(&mut self, now: Instant) {
+        self.state.sets[Role::Cur as usize] = None;
+        self.state.sets[Role::Prev as usize] = None;
+        self.state.prev_since = now;
+        let state = &self.state;
+        self.processed.retain(|(set, _), _| state.has(*set));
+    }
+
+    /// The time at which a NEXT ends that stayed alone after [`Self::keep_only_next`]. The NEXT of
+    /// the first handshake of a device has no such time: there `prev_since` is zero.
+    fn lone_next_ends(&self) -> Option<Instant> {
+        let [next, cur, prev] = &self.state.sets;
+        let alone = next.is_some() && cur.is_none() && prev.is_none();
+        (alone && self.state.prev_since != Instant::ZERO)
+            .then_some(self.state.prev_since + PREV_RETENTION)
+    }
+
     /// Deletes PREV 96 h after the change and stored responses 96 h after their request. Returns
     /// `true` if something changed. The server then stores [`Self::to_bytes`] and deletes the
     /// processed uplinks that [`Self::processed`] no longer returns.
@@ -672,6 +699,11 @@ impl ServerContexts {
     /// [`Self::open_requests`] before and after.
     pub fn expire(&mut self, now: Instant) -> bool {
         let before = self.processed.len();
+        let drop_next = self.lone_next_ends().is_some_and(|t| now.reached(t));
+        if drop_next {
+            self.state.sets[Role::Next as usize] = None;
+            self.state.prev_since = Instant::ZERO;
+        }
         let prev = &mut self.state.sets[Role::Prev as usize];
         let drop_prev = prev.is_some() && now.reached(self.state.prev_since + PREV_RETENTION);
         if drop_prev {
@@ -681,7 +713,7 @@ impl ServerContexts {
         self.processed.retain(|(set, _), p| {
             state.has(*set) && !now.reached(p.processed_at + RESPONSE_CACHE_RETENTION)
         });
-        drop_prev || self.processed.len() != before
+        drop_next || drop_prev || self.processed.len() != before
     }
 
     /// The next time at which [`Self::expire`] has work.
@@ -694,7 +726,7 @@ impl ServerContexts {
             .values()
             .map(|p| p.processed_at + RESPONSE_CACHE_RETENTION)
             .min();
-        earliest(prev, cached)
+        earliest(earliest(prev, self.lone_next_ends()), cached)
     }
 }
 
