@@ -147,6 +147,18 @@
 
   // --- GitHub ------------------------------------------------------------------------------
   class Problem extends Error {}
+  // The lists of GitHub get a new entry some seconds after its creation. Until then the page uses
+  // the answer to its own request.
+  const written = new Map();
+  const complete = (got, isIssue) => {
+    const res = got.map((x) => {
+      const own = written.get(x.url);
+      if (own && x.updated_at >= own.updated_at) written.delete(x.url);
+      return own && x.updated_at < own.updated_at ? own : x;
+    });
+    for (const own of written.values()) if (("issue_url" in own) !== isIssue && !res.some((x) => x.url === own.url)) res.push(own);
+    return res;
+  };
   const call = async (path, method = "GET", body) => {
     const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
     if (key) headers.Authorization = `Bearer ${key}`;
@@ -156,7 +168,11 @@
         method, headers, body: body && JSON.stringify(body), cache: "no-cache", credentials: "omit", referrerPolicy: "no-referrer",
       });
     } catch { throw new Problem("GitHub did not answer. Check your network connection, then try again."); }
-    if (r.ok) return r.status === 204 ? null : r.json();
+    if (r.ok) {
+      const got = r.status === 204 ? null : await r.json();
+      if (method !== "GET" && got?.url) written.set(got.url, got);
+      return got;
+    }
     if (r.status === 401) {
       key = null; me = null; store.set(null); people();
       throw new Problem("Your GitHub key is no longer valid. Create a new key, then connect again.");
@@ -177,7 +193,8 @@
     return res;
   };
   const load = async () => {
-    const [issues, answers] = await Promise.all([all("issues?state=all"), all("issues/comments?sort=created")]);
+    const lists = await Promise.all([all("issues?state=all"), all("issues/comments?sort=created")]);
+    const issues = complete(lists[0], true), answers = complete(lists[1], false);
     const next = [];
     for (const i of issues) {
       if (i.pull_request) continue;
