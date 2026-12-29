@@ -126,7 +126,7 @@ parts.
 | [Security](docs/security.md) | What the encryption protects, and what it does not protect |
 | [Limits](docs/limits.md) | Test results, missing parts and known problems |
 | [Glossary](docs/glossary.md) | Technical terms |
-| [Specification](https://courier-protocol.github.io/courier/) | The protocol, byte by byte, with all versions and comments |
+| [Specification](https://courier-protocol.github.io/courier/) | The protocol, byte by byte, with all versions and the open issues |
 | [Rationale](docs/rationale.md) | Reasons for the design, drawbacks, alternatives and open questions |
 | [Architecture](ARCHITECTURE.md) | Crates and interfaces of the implementation |
 | [Changelog](CHANGELOG.md) | Changes of each version |

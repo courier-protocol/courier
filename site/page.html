@@ -15,7 +15,7 @@
 </head>
 <body>
 <a class="skip" href="#text">Skip to the text</a>
-<nav class="top" aria-label="Main"><a class="home" href="https://github.com/courier-protocol/courier">Courier</a><a href="https://github.com/courier-protocol/courier/issues?q=label%3Aspec">Comments on GitHub</a><a href="https://vps-c8c7eb51.vps.ovh.net/courier">About Courier</a></nav>
+<nav class="top" aria-label="Main"><a class="home" href="https://github.com/courier-protocol/courier">Courier</a><a href="https://github.com/courier-protocol/courier/issues?q=label%3Aspec">Issues on GitHub</a><a href="https://vps-c8c7eb51.vps.ovh.net/courier">About Courier</a></nav>
 <main id="main" data-comments="courier-protocol/courier" data-version="{{version}}" data-latest="{{latest}}" data-root="{{up}}">
 <div class="sheet">
 {{record}}
@@ -23,26 +23,30 @@
 {{body}}
 </article>
 </div>
-<aside id="comments" class="comments" aria-label="Comments" tabindex="-1" hidden>
-<div class="comments-top"><h2>Comments</h2><button type="button" class="button small" data-again>Load again</button><button type="button" class="button small" data-close>Close</button></div>
-<p class="comments-about">Mark a sentence to comment on it. Everybody can read the comments, because they are <a href="https://github.com/courier-protocol/courier/issues?q=label%3Aspec">issues on GitHub</a>.</p>
-<details class="comments-connect" data-connect><summary>Connect GitHub</summary>
+<aside id="comments" class="comments" aria-label="Issues of the text" tabindex="-1" hidden>
+<div class="comments-top"><h2>Issues</h2><button type="button" class="button small" data-again>Refresh</button><button type="button" class="button small" data-close>Hide</button></div>
+<p class="comments-status" role="status" data-status></p>
+<details class="comments-connect" data-connect><summary>Connect GitHub to write here</summary>
 <form data-off>
-<ol><li><a href="https://github.com/settings/personal-access-tokens/new?name=Courier+specification+comments&amp;description=Writes+comments+on+the+specification+of+Courier&amp;target_name=courier-protocol&amp;expires_in=90&amp;issues=write" rel="noopener" target="_blank">Create a key on GitHub</a>.</li><li>Under “Repository access”, choose only the repository “courier”.</li><li>Paste the key here.</li></ol>
+<ol><li><a href="https://github.com/settings/personal-access-tokens/new?name=Courier+specification+issues&amp;description=Writes+issues+of+the+specification+of+Courier&amp;target_name=courier-protocol&amp;expires_in=90&amp;issues=write" rel="noopener" target="_blank">Create a key on GitHub</a>.</li><li>Under “Repository access”, choose only the repository “courier”.</li><li>Paste the key here.</li></ol>
 <label for="comments-key">Key from GitHub</label>
 <input id="comments-key" name="key" type="password" autocomplete="off" spellcheck="false" required>
 <button class="button primary small">Connect</button>
 <p>The key stays in this browser. Only GitHub receives it.</p>
 </form>
-<div data-on hidden><p data-name></p><button type="button" class="button small" data-forget>Disconnect</button></div>
+<div data-on hidden><p>You can open issues and write comments on this page.</p><button type="button" class="button small" data-forget>Disconnect</button></div>
 </details>
-<div class="comments-filter"><select data-state aria-label="State"><option value="open">Open</option><option value="closed">Resolved</option></select><select data-who aria-label="Written by"></select></div>
-<p class="comments-status" role="status" data-status></p>
+<div class="one" data-single hidden></div>
+<div class="overview" data-overview>
+<p class="comments-about">Mark a sentence in the text to write a new issue. Choose an issue to read its comments. All of them are public on <a href="https://github.com/courier-protocol/courier/issues?q=label%3Aspec">GitHub</a>.</p>
+<div class="tabs" role="group" aria-label="State"><button type="button" data-tab="open" aria-pressed="true">Open</button><button type="button" data-tab="closed" aria-pressed="false">Closed</button></div>
+<div class="comments-filter"><input type="search" data-search aria-label="Search the issues" placeholder="Search: text, section or number"><select data-label aria-label="Label"></select><select data-order aria-label="Order"><option value="text">In order of the text</option><option value="active">Last activity first</option><option value="rank">Highest priority first</option><option value="comments">Most comments first</option></select></div>
 <ol class="notes" data-list></ol>
+</div>
 </aside>
 </main>
-<button type="button" class="button comments-open" id="comments-open" aria-controls="comments" aria-expanded="false" hidden>Comments</button>
-<button type="button" class="button primary comments-mark" id="comments-mark" hidden>Comment</button>
+<button type="button" class="button comments-open" id="comments-open" aria-controls="comments" aria-expanded="false" hidden>Issues</button>
+<button type="button" class="button primary comments-mark" id="comments-mark" hidden>New issue</button>
 <footer>Made from <a href="https://github.com/courier-protocol/courier/blob/main/spec.md">spec.md</a> after each change. Licence: Apache-2.0. <a href="https://vps-c8c7eb51.vps.ovh.net/legal">Legal notice</a></footer>
 </body>
 </html>
