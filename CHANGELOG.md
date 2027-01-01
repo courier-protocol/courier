@@ -10,6 +10,7 @@ version. Below 1.0 each version can change the protocol and the interfaces.
   device with a waiting uplink never uses a longer interval than this one. Programs that
   create a `Config` need `..Config::default()`.
 - `courier-zephyr`: `RsConfig` has the field `adv_interval_idle_us`, and `ABI_VERSION` is 3.
+- `courier-server`, the demo: `/put PATH cbor:HEX` and `/post PATH cbor:HEX` send CBOR.
 
 ## 0.2.0
 
