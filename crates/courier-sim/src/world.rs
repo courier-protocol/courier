@@ -8,13 +8,14 @@ use courier_core::cbor::{HomeRecord, ServerName};
 use courier_core::consts::*;
 use courier_core::frame::{Frame, Reassembler, Reassembly, Segmenter};
 use courier_core::io::{Advertising, BlePeripheral};
-use courier_core::sync::{Consent, SyncRequest, SyncResponse};
+use courier_core::sync::{Consent, SyncRequest, SyncResponse, WaitRequest};
 use courier_core::time::{earliest, Duration, Instant};
 use courier_device::{BindingId, Device, Identity, UplinkId};
 use courier_gateway::{Action, BleAddr, ConnId, Gateway, NetError, NetRequest, NetResponse};
 use courier_gateway::{NetResult, RequestId};
 use courier_security::cred::{StaticKey, CRED_MAX};
 use courier_server::{DeviceId, MemoryStore, RequestHandle, SendOptions, Server, SyncReply};
+use courier_server::{WaitId, WaitReply};
 use rand_core::RngCore;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -169,6 +170,8 @@ pub struct ServerNode {
     pub name: ServerName,
     pub up: bool,
     pub syncs: usize,
+    /// Open wait requests: gateway and its request.
+    waits: BTreeMap<WaitId, (usize, RequestId)>,
     boots: u64,
 }
 
@@ -248,6 +251,11 @@ enum Ev {
         request: NetRequest,
         answer: bool,
     },
+    /// The time of an open wait request ends.
+    WaitEnd {
+        server: usize,
+        wait: WaitId,
+    },
     Reply {
         gw: usize,
         id: RequestId,
@@ -300,6 +308,7 @@ pub fn host(r: &NetRequest) -> &str {
     match r {
         NetRequest::Consent { name }
         | NetRequest::Sync { name, .. }
+        | NetRequest::Wait { name, .. }
         | NetRequest::BlobMap { name, .. }
         | NetRequest::BlobData { name, .. } => name.as_str(),
     }
@@ -307,6 +316,12 @@ pub fn host(r: &NetRequest) -> &str {
 
 fn server_time(now: Instant) -> Instant {
     now + SERVER_EPOCH
+}
+
+/// The time of the world at which a server has answers for wait requests.
+fn answers_at(s: &ServerNode) -> Option<Instant> {
+    let t = s.server.as_ref()?.next_answer()?;
+    Some(Instant::ZERO + t.since(server_time(Instant::ZERO)))
 }
 
 impl World {
@@ -387,6 +402,7 @@ impl World {
             name,
             up: true,
             syncs: 0,
+            waits: BTreeMap::new(),
             boots: 0,
         });
         i
@@ -671,6 +687,26 @@ impl World {
         self.queue.retain(
             |_, e| !matches!(e, Ev::Reply { gw: g, .. } | Ev::Connect { gw: g, .. } if *g == gw),
         );
+        self.queue.retain(|_, e| {
+            let wait = matches!(
+                e,
+                Ev::Request {
+                    request: NetRequest::Wait { .. },
+                    ..
+                }
+            );
+            !(wait && matches!(e, Ev::Request { gw: g, .. } if *g == gw))
+        });
+        let waits: Vec<RequestId> = self
+            .servers
+            .iter()
+            .flat_map(|s| s.waits.values())
+            .filter(|(g, _)| *g == gw)
+            .map(|(_, id)| *id)
+            .collect();
+        for id in waits {
+            self.cancel_request(gw, id);
+        }
         let r = self.party_rng(2, gw, self.steps as u64 | 1);
         let now = self.now;
         let node = &mut self.gateways[gw];
@@ -708,6 +744,10 @@ impl World {
     pub fn restart_server(&mut self, server: usize, backup: bool) {
         self.servers[server].boots += 1;
         let r = self.party_rng(1, server, self.servers[server].boots);
+        // The connections of the waiting gateways end.
+        for (gw, id) in std::mem::take(&mut self.servers[server].waits).into_values() {
+            self.reply(gw, id, Err(NetError::Failed));
+        }
         let node = &mut self.servers[server];
         let mut old = node.server.take().expect("the server runs");
         let tap = old.set_tap(None);
@@ -853,6 +893,9 @@ impl World {
         for g in &self.gateways {
             t = earliest(t, g.deadline);
         }
+        for s in &self.servers {
+            t = earliest(t, answers_at(s));
+        }
         t
     }
 
@@ -869,6 +912,8 @@ impl World {
             if let Some((_, e)) = self.queue.pop_first() {
                 self.event(e);
             }
+        } else if let Some(i) = self.servers.iter().position(|s| due(answers_at(s))) {
+            self.answer_waits(i);
         } else if let Some(i) = self.devices.iter().position(|d| due(d.deadline)) {
             self.device_event(i, courier_device::Event::Tick);
         } else if let Some(i) = self.gateways.iter().position(|g| due(g.deadline)) {
@@ -925,10 +970,26 @@ impl World {
                 request,
                 answer,
             } => {
+                if let NetRequest::Wait { name, body } = &request {
+                    // A lost answer and a copy of the request open nothing.
+                    if let Some(result) =
+                        answer.then(|| self.open_wait(gw, id, name, body)).flatten()
+                    {
+                        self.reply(gw, id, result);
+                    }
+                    return;
+                }
                 let result = self.serve(gw, request);
                 if answer {
                     let t = self.now + Duration(self.net_latency(gw));
                     self.push(t, Ev::Reply { gw, id, result });
+                }
+            }
+            Ev::WaitEnd { server, wait } => {
+                let node = &mut self.servers[server];
+                if let Some((gw, id)) = node.waits.remove(&wait) {
+                    node.server().close_wait(wait);
+                    self.reply(gw, id, Ok(NetResponse::Sync(SyncResponse::default())));
                 }
             }
             Ev::Reply { gw, id, mut result } => {
@@ -1213,11 +1274,83 @@ impl World {
                     self.push(t + Duration(1), Ev::Down { link: conn.0 });
                 }
                 Action::Net { id, request } => self.start_request(i, id, request),
+                Action::Cancel { id } => self.cancel_request(i, id),
             }
         }
         for link in written {
             if let Some(t) = self.links.get(&link).map(|l| l.free[1]) {
                 self.push(t, Ev::WritesDone { link });
+            }
+        }
+    }
+
+    fn reply(&mut self, gw: usize, id: RequestId, result: NetResult) {
+        let t = self.now + Duration(self.net_latency(gw));
+        self.push(t, Ev::Reply { gw, id, result });
+    }
+
+    fn cancel_request(&mut self, gw: usize, id: RequestId) {
+        self.gateways[gw].in_flight.remove(&id);
+        self.queue.retain(|_, e| match e {
+            Ev::Request { gw: g, id: i, .. } | Ev::Reply { gw: g, id: i, .. } => {
+                (*g, *i) != (gw, id)
+            }
+            _ => true,
+        });
+        for s in &mut self.servers {
+            let open = s.waits.iter().find(|(_, w)| **w == (gw, id));
+            if let Some(wait) = open.map(|(wait, _)| *wait) {
+                s.waits.remove(&wait);
+                s.server().close_wait(wait);
+            }
+        }
+    }
+
+    /// A wait request arrives. `None`: the server holds it open.
+    fn open_wait(
+        &mut self,
+        gw: usize,
+        id: RequestId,
+        name: &ServerName,
+        body: &WaitRequest,
+    ) -> Option<NetResult> {
+        let Some(Host::Server(server)) = self.dns.get(name.as_str()).copied() else {
+            return Some(Err(NetError::Failed));
+        };
+        let node = &mut self.servers[server];
+        if !node.up {
+            return Some(Err(NetError::Connect));
+        }
+        let bytes = body.encode().expect("a valid request");
+        let (now, source) = (server_time(self.now), self.gateways[gw].source);
+        let s = node.server.as_mut().expect("the server runs");
+        Some(match s.open_wait(now, source, &bytes, &mut node.app) {
+            WaitReply::Now(r) => {
+                self.wire.server_sent(server, &SyncRequest::default(), &r);
+                Ok(NetResponse::Sync(r))
+            }
+            WaitReply::Open(wait) => {
+                node.waits.insert(wait, (gw, id));
+                let end = self.now + WAIT_TIME;
+                self.push(end, Ev::WaitEnd { server, wait });
+                return None;
+            }
+            WaitReply::Rejected => Err(NetError::Rejected),
+            WaitReply::TooLarge => Err(NetError::TooLarge),
+            WaitReply::Overloaded { retry_after_s } => Err(NetError::Overloaded {
+                retry_after_s: Some(retry_after_s),
+            }),
+        })
+    }
+
+    fn answer_waits(&mut self, server: usize) {
+        let now = server_time(self.now);
+        for (wait, r) in self.servers[server].server().take_answers(now) {
+            self.wire.server_sent(server, &SyncRequest::default(), &r);
+            let b = r.encode().expect("a valid response");
+            let r = SyncResponse::decode(&b).expect("a valid response");
+            if let Some((gw, id)) = self.servers[server].waits.remove(&wait) {
+                self.reply(gw, id, Ok(NetResponse::Sync(r)));
             }
         }
     }
@@ -1313,6 +1446,8 @@ impl World {
                     }),
                 }
             }
+            // See `open_wait`.
+            NetRequest::Wait { .. } => Err(NetError::Failed),
             NetRequest::BlobMap { blob_id, .. } => {
                 let map = self.servers[server].server().blob_map(&blob_id);
                 map.map(|m| NetResponse::Blob(m.to_vec()))

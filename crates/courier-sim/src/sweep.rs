@@ -97,12 +97,14 @@ pub fn run(seed: u64) -> Stats {
     let servers = w.random((1, 2)) as usize;
     let gateways = w.random((1, 4)) as usize;
     let devices = w.random((1, 3)) as usize;
+    // Every second world uses wait requests (Section 6.8).
+    let wait = seed % 2 == 1;
     for s in 0..servers {
-        w.add_server(&format!("s{s}.example.com"));
+        w.add_server_with(&format!("s{s}.example.com"), |c| c.wait = wait);
     }
     for g in 0..gateways {
         let online = w.chance(0.7);
-        w.add_gateway(online);
+        w.add_gateway_with(online, |c| c.wait = wait);
         let slowest = w.random((10, 2500));
         w.gateways[g].net = NetLink {
             latency: (5, slowest),

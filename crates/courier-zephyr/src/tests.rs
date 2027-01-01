@@ -698,6 +698,7 @@ impl Peer {
                     self.gateway_event(now, Event::WritesDone { conn });
                 }
                 Action::Disconnect { .. } => self.hang_up(now),
+                Action::Cancel { .. } => {}
                 Action::Net { id, request } => {
                     let result = self.net(now, request);
                     self.gateway_event(now, Event::Net { id, result });

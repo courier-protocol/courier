@@ -740,3 +740,189 @@ fn status_of_a_duplicate() {
     assert_eq!(w.received(0, 0), [b"dup"]);
     w.check();
 }
+
+// --- Wait (Section 6.8) ---------------------------------------------------------------------
+
+/// Server 0, gateway 0 and device 0 with an active context and in range. `server` and `gateway`
+/// tell who supports the wait resource.
+fn near(seed: u64, server: bool, gateway: bool) -> World {
+    let mut w = World::new(seed);
+    w.add_server_with(A, |c| c.wait = server);
+    w.add_gateway_with(true, |c| c.wait = gateway);
+    w.add_device(0);
+    settle(&mut w, 0, 0);
+    w.enter(0, 0);
+    w
+}
+
+/// Time in milliseconds from the release of a request to the verified response.
+fn call(w: &mut World, payload: &[u8]) -> u64 {
+    let (start, h) = (w.now, w.downlink(0, 0, PATH_READ, payload).unwrap());
+    let ok = w.run_until(hours(1), |w| !w.downlink_results(0, h).is_empty());
+    assert!(ok, "no answer");
+    assert_eq!(w.downlink_results(0, h), [did(payload)]);
+    w.now.since(start).as_millis()
+}
+
+fn waits(w: &World, gw: usize) -> usize {
+    let all = w.gateways[gw].requests.iter();
+    all.filter(|(_, r)| matches!(r, NetRequest::Wait { .. }))
+        .count()
+}
+
+/// Times of 40 calls, sorted.
+fn calls(seed: u64, wait: bool) -> Vec<u64> {
+    let mut times: Vec<u64> = (0..4)
+        .flat_map(|n| {
+            let mut w = near(seed + n, wait, wait);
+            let t: Vec<u64> = (0..10u8)
+                .map(|i| {
+                    // Any point of the intervals of waits, sightings and EIDs.
+                    let pause = w.random((90, 1000));
+                    w.run(Duration::from_secs(pause));
+                    call(&mut w, format!("call {n} {i}").as_bytes())
+                })
+                .collect();
+            w.check();
+            t
+        })
+        .collect();
+    times.sort_unstable();
+    times
+}
+
+#[test]
+fn a_call_reaches_a_device_near_an_online_gateway_in_seconds() {
+    let (with, without) = (calls(900, true), calls(900, false));
+    let stat = |t: &[u64]| (t[0], t[t.len() / 2], t[t.len() - 1]);
+    println!(
+        "ms from the call to the answer: least, median, most of {}",
+        with.len()
+    );
+    println!("  with wait    {:?}", stat(&with));
+    println!("  without wait {:?}", stat(&without));
+    assert!(stat(&with).1 < 1_500 && stat(&with).2 < 5_000, "{with:?}");
+    assert!(stat(&without).1 > 100_000, "{without:?}");
+}
+
+#[test]
+fn old_servers_and_old_gateways_work_as_before() {
+    for (server, gateway) in [(false, false), (true, false), (false, true)] {
+        let mut w = near(910, server, gateway);
+        w.run(Duration::from_mins(5));
+        w.uplink(0, b"reading");
+        assert!(w.run_until(MIN, |w| !w.results(0, b"reading").is_empty()));
+        // The next sighting brings the request.
+        assert!(call(&mut w, b"call") > 5_000);
+        assert_eq!(waits(&w, 0), 0, "{server} {gateway}");
+        w.check();
+    }
+}
+
+#[test]
+fn an_idle_gateway_waits_with_few_requests() {
+    let mut w = near(911, true, true);
+    w.run(MIN);
+    let before = waits(&w, 0);
+    w.run(HOUR);
+    let n = waits(&w, 0) - before;
+    // One per 50 s, and one for each of the 4 changes of the EID.
+    assert!((70..=80).contains(&n), "{n}");
+    // Without a device the gateway has nothing to wait for.
+    w.leave(0, 0);
+    w.run(Duration::from_mins(2));
+    let before = waits(&w, 0);
+    w.run(HOUR);
+    assert_eq!(waits(&w, 0), before);
+    w.check();
+}
+
+/// The address and the EID change while the request is on its way, or the connection fails.
+#[test]
+fn a_call_while_the_address_changes_or_the_connection_fails() {
+    let mut w = near(912, true, true);
+    let mut most = 0;
+    for i in 0..60u8 {
+        // 16 s per round: all positions in the 900 s of an EID.
+        w.run(Duration::from_secs(76));
+        most = most.max(call(&mut w, &[b'c', i]));
+    }
+    assert!(most < 10_000, "{most} ms");
+    w.enter_with(
+        0,
+        0,
+        BleLink {
+            connect_failure: 0.7,
+            ..BleLink::default()
+        },
+    );
+    let mut times: Vec<u64> = (0..20u8)
+        .map(|i| {
+            w.run(Duration::from_mins(2));
+            call(&mut w, &[b'f', i])
+        })
+        .collect();
+    times.sort_unstable();
+    assert!(times[10] < 30_000, "{times:?}");
+    w.check();
+}
+
+#[test]
+fn hostile_gateways_keep_no_call_from_the_others() {
+    let mut w = near(913, true, true);
+    for g in 1..=3 {
+        assert_eq!(w.add_gateway_with(true, |c| c.wait = true), g);
+        // A gateway needs the server name from one session. Another device gives it.
+        let other = w.add_device(0);
+        meet(&mut w, other, g, Duration::from_mins(3));
+        // From now on it reports the device, takes each request and delivers nothing.
+        w.gateways[g].on_response = Some(Box::new(|_, r| r.downlinks.clear()));
+        w.enter_with(
+            0,
+            g,
+            BleLink {
+                connect_failure: 1.0,
+                ..BleLink::default()
+            },
+        );
+    }
+    w.run(Duration::from_mins(20));
+    for g in 1..=3 {
+        let n = waits(&w, g);
+        assert!(
+            n > 10,
+            "gateway {g} waits, too: {n} of {:?}",
+            w.gateways[g].requests
+        );
+    }
+    let (mut first, mut later) = (0, 0);
+    for i in 0..30u8 {
+        w.run(Duration::from_secs(90));
+        match call(&mut w, &[b'h', i]) {
+            0..=4_999 => first += 1,
+            // 5 s, and the time of a delivery.
+            5_000..=9_000 => later += 1,
+            t => panic!("{t} ms"),
+        }
+    }
+    assert!(first >= 2 && later >= 10, "{first} {later}");
+    w.check();
+}
+
+#[test]
+fn a_restart_of_the_server_ends_the_waits_and_calls_work_again() {
+    let mut w = near(914, true, true);
+    for i in 0..5u8 {
+        w.run(Duration::from_secs(70));
+        w.restart_server(0, false);
+        // The gateway comes back after 5 s to 15 s.
+        w.run(Duration::from_secs(20));
+        assert!(call(&mut w, &[b'r', i]) < 5_000);
+    }
+    w.set_online(0, false);
+    w.run(MIN);
+    w.set_online(0, true);
+    w.run(Duration::from_secs(5));
+    assert!(call(&mut w, b"online again") < 5_000);
+    w.check();
+}
