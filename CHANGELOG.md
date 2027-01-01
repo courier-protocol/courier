@@ -3,6 +3,14 @@
 The version is the value `version` in `Cargo.toml`. All crates have the same
 version. Below 1.0 each version can change the protocol and the interfaces.
 
+## Not released
+
+- Device: the advertising interval without a waiting uplink is a setting,
+  `Config::adv_interval_idle_us`, 100 ms to 10.24 s. The default is 1285 ms, as before. A
+  device with a waiting uplink never uses a longer interval than this one. Programs that
+  create a `Config` need `..Config::default()`.
+- `courier-zephyr`: `RsConfig` has the field `adv_interval_idle_us`, and `ABI_VERSION` is 3.
+
 ## 0.2.0
 
 Alpha software: no independent expert examined the cryptography.

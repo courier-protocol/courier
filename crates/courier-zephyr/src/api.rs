@@ -21,7 +21,7 @@ use crate::port::{PortBle, PortRng, PortStorage, Request};
 use core::ffi::c_int;
 use courier_core::cbor::{HomeRecord, ServerName};
 use courier_core::coap::{BodyBuilder, OPT_CONTENT_FORMAT, OPT_URI_PATH};
-use courier_core::consts::KID_I_LEN;
+use courier_core::consts::{ADV_INTERVAL_IDLE_MAX_US, ADV_INTERVAL_IDLE_MIN_US, KID_I_LEN};
 use courier_device::{
     BindingId, Body, Config, Device, DeviceState, Duration, Error, Event, Identity, Instant,
     Profile,
@@ -31,7 +31,7 @@ use rand_core::RngCore;
 use zeroize::Zeroize;
 
 /// Version of this interface. The C side compares it at start.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// A value from the caller is invalid, or a pointer is null.
 pub const E_INVALID: c_int = -1;
@@ -76,6 +76,9 @@ pub struct RsConfig {
     pub reserved: u8,
     /// Interval of the control request in seconds. 0 selects the default of 24 h.
     pub control_interval_s: u32,
+    /// Advertising interval in microseconds while no uplink waits, 100000 to 10240000. 0 selects
+    /// the default of 1285 ms.
+    pub adv_interval_idle_us: u32,
 }
 
 /// State for diagnostics. Layout shared with C (`struct courier_rs_status`).
@@ -199,6 +202,11 @@ pub unsafe extern "C" fn courier_rs_init(config: *const RsConfig) -> c_int {
         recovery_after_401: match c.recovery_after_401_h {
             0 => default.recovery_after_401,
             h @ 1..=24 => Duration::from_hours(u64::from(h)),
+            _ => return E_INVALID,
+        },
+        adv_interval_idle_us: match c.adv_interval_idle_us {
+            0 => default.adv_interval_idle_us,
+            us @ ADV_INTERVAL_IDLE_MIN_US..=ADV_INTERVAL_IDLE_MAX_US => us,
             _ => return E_INVALID,
         },
     };

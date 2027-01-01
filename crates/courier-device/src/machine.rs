@@ -1276,11 +1276,15 @@ impl<S: Storage, R: RngCore + CryptoRng> Core<S, R> {
     }
 
     fn interval_us(&self) -> u32 {
+        let idle = self
+            .config
+            .adv_interval_idle_us
+            .clamp(ADV_INTERVAL_IDLE_MIN_US, ADV_INTERVAL_IDLE_MAX_US);
         match self.adv.ready_since.map(|t| self.now.since(t)) {
-            None => ADV_INTERVAL_IDLE_US,
-            Some(d) if d < ADV_READY_FAST_FOR => ADV_INTERVAL_READY_FAST_US,
-            Some(d) if d < ADV_READY_MID_UNTIL => ADV_INTERVAL_READY_MID_US,
-            Some(_) => ADV_INTERVAL_READY_SLOW_US,
+            None => idle,
+            Some(d) if d < ADV_READY_FAST_FOR => ADV_INTERVAL_READY_FAST_US.min(idle),
+            Some(d) if d < ADV_READY_MID_UNTIL => ADV_INTERVAL_READY_MID_US.min(idle),
+            Some(_) => ADV_INTERVAL_READY_SLOW_US.min(idle),
         }
     }
 
