@@ -1810,7 +1810,7 @@ impl<R: RngCore> Gateway<R> {
             .filter(|(_, d)| d.response_to.is_empty())
             .map(|(id, d)| (d.seq, *id, &d.tags[..]))
             .collect();
-        held.sort_by(|a, b| b.0.cmp(&a.0));
+        held.sort_by_key(|h| core::cmp::Reverse(h.0));
         let mut room = SYNC_BODY_MIN_ACCEPTED - BODY_FIXED;
         let mut near = Vec::new();
         for (_, eid) in eids {
