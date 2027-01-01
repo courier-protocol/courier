@@ -103,6 +103,7 @@ a private address, so it needs exceptions:
 | `--allow-private-for NAME` | Permits a server with this name in your own network. With `--resolve` for the same name each address passes, because you typed it. Repeat it for more names |
 | `--allow-private` | Switches the address rule off for every name |
 | `--no-blob` | Does not transfer large data, thus also no firmware |
+| `--no-wait` | Does not wait for requests to devices. Without this option the gateway holds one connection open to each server that offers it and that has a device near the gateway. |
 | `--verbose` | Writes more details into the log |
 
 With `--ca` the gateway serves only servers of this one authority. With
