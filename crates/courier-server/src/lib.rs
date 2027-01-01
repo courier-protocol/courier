@@ -42,7 +42,7 @@ use std::net::IpAddr;
 #[cfg(feature = "blob")]
 pub use blob::BlobRef;
 pub use limits::Limits;
-pub use server::Server;
+pub use server::{Server, WaitId, WaitReply};
 pub use store::{MemoryStore, Store};
 
 pub use courier_core::cbor::{CtlUp, HomeRecord, ServerName};
@@ -95,6 +95,8 @@ pub struct Config {
     pub sighting_interval_s: u32,
     /// The server offers the blobs of `Server::add_blob` (feature `blob`).
     pub blobs: bool,
+    /// The server offers the wait resource (Section 6.8). The host must implement it.
+    pub wait: bool,
     /// Answer a request with an unknown `kid` with an unprotected 4.01. It is a hint for the
     /// recovery of a device whose contexts the server lost (Section 8.5).
     pub unknown_context_hint: bool,
@@ -110,6 +112,7 @@ impl Config {
             offline_delivery_default: true,
             sighting_interval_s: courier_core::consts::SIGHTING_INTERVAL_DEFAULT_S,
             blobs: false,
+            wait: false,
             unknown_context_hint: true,
             limits: Limits::default(),
         }

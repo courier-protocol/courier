@@ -3670,3 +3670,295 @@ fn the_observer_gets_the_keys_of_each_stored_context_set() {
     assert_eq!(keys[1].1[0], d.id.0);
     assert_ne!(keys[1].2, first[0].2);
 }
+
+// --- Wait (Section 6.8) ---------------------------------------------------------------------
+
+mod wait {
+    use super::*;
+    use courier_core::sync::{Near, WaitRequest};
+
+    fn world() -> World {
+        World::with(|c| c.wait = true)
+    }
+
+    impl World {
+        fn wait(&mut self, near: &[(Eid, &[[u8; 8]])]) -> WaitReply {
+            let near = near.iter().map(|(eid, held)| Near {
+                eid: *eid,
+                held: held.to_vec(),
+            });
+            let request = WaitRequest {
+                near: near.collect(),
+                downlink_budget: None,
+            };
+            let body = request.encode().unwrap();
+            self.s.open_wait(self.now, self.gw, &body, &mut self.app)
+        }
+        fn open(&mut self, eid: Eid) -> WaitId {
+            match self.wait(&[(eid, &[])]) {
+                WaitReply::Open(id) => id,
+                other => panic!("{other:?}"),
+            }
+        }
+        fn answers(&mut self) -> Vec<(WaitId, SyncResponse)> {
+            self.s.take_answers(self.now)
+        }
+        fn now(&mut self, near: &[(Eid, &[[u8; 8]])]) -> SyncResponse {
+            match self.wait(near) {
+                WaitReply::Now(r) => r,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_request_ends_the_wait() {
+        let mut w = world();
+        let mut d = w.enrol(1);
+        let other = w.enrol(2);
+        let (id, _foreign) = (w.open(d.eid()), w.open(other.eid()));
+        assert!(w.answers().is_empty());
+        w.send(&d, b"call").unwrap();
+        // The host looks at once.
+        assert_eq!(w.s.next_deadline(), Some(Instant::ZERO));
+        let a = w.answers();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].0, id);
+        let r = &a[0].1;
+        assert_eq!((r.results.len(), r.sighting_interval), (0, None));
+        assert_eq!(r.downlinks.len(), 1);
+        let down = &r.downlinks[0];
+        assert_eq!(down.tags, [d.eid().tag()]);
+        assert!(down.wake && down.response_to.is_none());
+        assert_eq!(w.s.open_waits(), 1);
+        assert!(!w.s.close_wait(id), "the answer closed it");
+        // The same bytes as in a sync, and the device executes them once.
+        assert_eq!(w.sight(d.eid(), None).downlinks[0].msg, down.msg);
+        let answer = d.receive(w.now, &down.msg).unwrap();
+        w.up(d.eid(), &answer);
+        assert_eq!(w.app.done.len(), 1);
+        assert_eq!(d.executed, [b"call".to_vec()]);
+        // Nothing waits now.
+        w.at(Duration::from_secs(60));
+        assert!(w.answers().is_empty());
+        w.open(d.eid());
+    }
+
+    #[test]
+    fn a_pending_request_answers_at_once_unless_the_gateway_holds_it() {
+        let mut w = world();
+        let d = w.enrol(1);
+        w.send(&d, b"x").unwrap();
+        let r = w.now(&[(d.eid(), &[])]);
+        let id = msg_id(&r.downlinks[0].msg);
+        assert!(matches!(w.wait(&[(d.eid(), &[id])]), WaitReply::Open(_)));
+        // The EID changed. The gateway needs the new tag and gets no other one.
+        let new = d.eid_at(d.n + 1);
+        let r = w.now(&[(d.eid(), &[id]), (new, &[])]);
+        assert_eq!(r.downlinks[0].tags, [new.tag()]);
+        // A second request ends the wait of a gateway that holds the first one.
+        w.send(&d, b"y").unwrap();
+        let a = w.answers();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].1.downlinks.len(), 1);
+        assert_ne!(msg_id(&a[0].1.downlinks[0].msg), id);
+    }
+
+    #[test]
+    fn a_wait_gives_no_more_than_a_sync() {
+        let mut w = world();
+        let mut d = w.enrol(1);
+        let _other = w.enrol(2);
+        w.send(&d, b"x").unwrap();
+        // EIDs that the gateway did not hear, or that are outside of the window.
+        for e in [eid(9), d.eid_at(d.n + 5000)] {
+            assert!(matches!(w.wait(&[(e, &[])]), WaitReply::Open(_)));
+        }
+        // No late response: the server gives it once, to a sync.
+        w.app.later = true;
+        let u = d.data(b"later");
+        assert_eq!(w.up(d.eid(), &u.msg).status, UpStatus::ResponseFollows);
+        let h = *w.app.handles.last().unwrap();
+        let answer = w.app.answer.clone();
+        w.s.respond(w.now, h, answer).unwrap();
+        let r = w.now(&[(d.eid(), &[])]);
+        assert_eq!(r.downlinks.len(), 1);
+        assert!(r.downlinks[0].response_to.is_none());
+        let r = w.sight(d.eid(), None);
+        assert_eq!(r.downlinks.len(), 2, "the sync still gives both");
+        // A wait is no evidence and no sighting.
+        w.app.sightings.clear();
+        let low = |w: &World| w.s.devices[&to_key(&d.id).unwrap()].profile.evidence;
+        let before = low(&w);
+        w.now(&[(d.eid_at(d.n + 1), &[])]);
+        assert_eq!(low(&w), before);
+        assert!(w.app.sightings.is_empty());
+        // A removed device and an abandoned request end everything.
+        let id = w.open(eid(9));
+        w.s.remove_device(&d.id).unwrap();
+        assert!(matches!(w.wait(&[(d.eid(), &[])]), WaitReply::Open(_)));
+        assert!(w.s.close_wait(id));
+    }
+
+    #[test]
+    fn hostile_waits_delay_a_request_by_5_s_at_most() {
+        let mut w = world();
+        let d = w.enrol(1);
+        let mut first = BTreeSet::new();
+        for _ in 0..20 {
+            let hostile: Vec<_> = (0..20).map(|_| w.open(d.eid())).collect();
+            let honest = w.open(d.eid());
+            let h = w.send(&d, b"x").unwrap();
+            let a = w.answers();
+            assert_eq!(a.len(), 1, "one gateway at first");
+            first.insert(hostile.iter().position(|i| *i == a[0].0));
+            let mut got = a[0].0 == honest;
+            // The hostile gateways come again and take the request again.
+            for _ in 0..4 {
+                w.at(Duration::from_secs(1));
+                w.now(&[(d.eid(), &[])]);
+                got |= w.answers().iter().any(|x| x.0 == honest);
+            }
+            assert_eq!(w.s.next_deadline(), Some(w.now + Duration::from_secs(1)));
+            w.at(Duration::from_secs(1));
+            let all = w.answers();
+            assert_eq!(all.len(), 20, "then all others at once");
+            assert!(got || all.iter().any(|x| x.0 == honest));
+            assert!(all.iter().all(|x| x.1.downlinks.len() == 1));
+            w.s.abandon(w.now, h).unwrap();
+            assert_eq!(w.s.open_waits(), 0);
+            if first.len() > 3 {
+                break;
+            }
+        }
+        assert!(first.len() > 3, "the choice is random: {first:?}");
+    }
+
+    #[test]
+    fn a_verified_response_or_the_end_of_the_request_keeps_the_others_waiting() {
+        let mut w = world();
+        let mut d = w.enrol(1);
+        for end in ["response", "abandon", "sync"] {
+            let ids = [w.open(d.eid()), w.open(d.eid())];
+            let h = w.send(&d, b"x").unwrap();
+            if end == "sync" {
+                // A sync got the request first. It counts as the first gateway.
+                assert_eq!(w.sight(d.eid(), None).downlinks.len(), 1);
+                assert!(w.answers().is_empty());
+                w.at(Duration::from_secs(5));
+                assert_eq!(w.answers().len(), 2);
+                continue;
+            }
+            let a = w.answers();
+            assert_eq!(a.len(), 1);
+            if end == "response" {
+                let r = d.receive(w.now, &a[0].1.downlinks[0].msg).unwrap();
+                w.up(d.eid(), &r);
+            } else {
+                w.s.abandon(w.now, h).unwrap();
+            }
+            w.at(Duration::from_secs(5));
+            assert!(w.answers().is_empty(), "{end}");
+            let closed = ids.iter().filter(|i| w.s.close_wait(**i)).count();
+            assert_eq!(closed, 1);
+        }
+    }
+
+    #[test]
+    fn a_repetition_with_an_echo_value_counts_as_new() {
+        let mut w = world();
+        let mut d = w.enrol(1);
+        let id = w.open(d.eid());
+        w.send(&d, b"x").unwrap();
+        let m = w.answers().remove(0).1.downlinks.remove(0).msg;
+        d.answer = (
+            CODE_UNAUTHORIZED,
+            body(|b| b.option(coap::OPT_ECHO, &[7; 8]).finish()),
+        );
+        let r = d.receive(w.now, &m).unwrap();
+        let WaitReply::Open(next) = w.wait(&[(d.eid(), &[msg_id(&m)])]) else {
+            panic!("the gateway holds the request")
+        };
+        assert_ne!(id, next);
+        // The sync that carries the response also carries the repetition.
+        let got = w.uplinks(d.eid(), &[&r]);
+        let again = got.downlinks.iter().find(|d| d.response_to.is_none());
+        assert!(again.is_some_and(|a| a.msg != m));
+        assert!(w.answers().is_empty());
+        w.at(Duration::from_secs(5));
+        assert_eq!(w.answers().len(), 1);
+    }
+
+    #[test]
+    fn limits_of_open_waits() {
+        let mut w = World::with(|c| {
+            c.wait = true;
+            c.limits.waits_total = 5;
+            c.limits.waits_per_prefix = 3;
+        });
+        let d = w.enrol(1);
+        let first = w.open(eid(1));
+        w.open(eid(2));
+        w.from("192.0.2.200");
+        w.open(eid(3));
+        let full = WaitReply::Overloaded { retry_after_s: 50 };
+        assert_eq!(w.wait(&[(eid(4), &[])]), full, "same /24");
+        w.from(GW2);
+        w.open(eid(4));
+        w.open(eid(5));
+        w.from("203.0.113.9");
+        assert_eq!(w.wait(&[(eid(6), &[])]), full, "in total");
+        // A full server still gives what is pending.
+        w.send(&d, b"x").unwrap();
+        w.now(&[(d.eid(), &[])]);
+        assert!(w.s.close_wait(first));
+        w.open(eid(6));
+        assert_eq!(w.s.open_waits(), 5);
+        // The rate limit of the sync requests also counts wait requests.
+        w.s.config.limits.sync_burst = 1;
+        w.s.config.limits.syncs_per_minute = 1;
+        w.from("203.0.113.77");
+        w.wait(&[(eid(6), &[])]);
+        let r = w.wait(&[(eid(6), &[])]);
+        assert_eq!(r, WaitReply::Overloaded { retry_after_s: 60 });
+    }
+
+    #[test]
+    fn rejected_waits_and_a_server_without_the_resource() {
+        let mut w = world();
+        assert!(w.s.consent().wait);
+        let source = w.gw;
+        for bad in [&b""[..], &[0xa1, 0, 1], &[0xff; 40]] {
+            let r = w.s.open_wait(w.now, source, bad, &mut w.app);
+            assert_eq!(r, WaitReply::Rejected);
+        }
+        let r = w.s.open_wait(w.now, source, &[0; 65_537], &mut w.app);
+        assert_eq!(r, WaitReply::TooLarge);
+        let mut w = World::new();
+        assert!(!w.s.consent().wait, "off by default");
+        assert_eq!(w.wait(&[(eid(1), &[])]), WaitReply::Rejected);
+    }
+
+    #[test]
+    fn no_answer_before_the_record_is_durable() {
+        let mut w = world();
+        let d = w.enrol(1);
+        let id = w.open(d.eid());
+        // The index is written, the record of the request is not.
+        {
+            let mut s = w.store.0.borrow_mut();
+            let n = s.commits;
+            s.fault = Some((n + 1, usize::MAX, Fault::Lost));
+        }
+        w.send(&d, b"x").unwrap();
+        assert!(w.answers().is_empty());
+        assert!(matches!(
+            w.wait(&[(d.eid(), &[])]),
+            WaitReply::Overloaded { .. }
+        ));
+        w.store.heal();
+        w.at(Duration::from_secs(1));
+        let a = w.answers();
+        assert_eq!((a.len(), a[0].0), (1, id));
+    }
+}

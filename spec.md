@@ -1897,6 +1897,10 @@ without wait.
   start two wait requests to one server within 2 s.
 - After status 200 or 204 the gateway sends the next wait request under
   the same rules.
+- A gateway that stored no downlink of an answer with status 200, for
+  example because its cache is full, treats the answer as a failure.
+- A wait request has at most 65536 bytes. If it is larger, the gateway
+  omits the EIDs that it received least recently.
 - A gateway that goes offline cancels its wait requests.
 
 **Server.** The server resolves each EID in the window of Section 3.3
