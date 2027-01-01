@@ -1936,12 +1936,11 @@ apply:
 The answer changes no state of the downlink request. The server also
 gives the request to each later sync that reports the device.
 
-**Failures.** The status codes 400, 413, 429 and 503 have the meaning of
-Section 6.4. After a failure, or a status other than 200 and 204, the
+**Failures.** After a failure, or a status other than 200 and 204, the
 gateway waits before the next wait request. This time is the value of
 `Retry-After`. Without this header it is 10 s and doubles with each further
-failure up to 1 h. The gateway multiplies it with a random factor from
-0.5 to 1.5. A failure of a wait request MUST NOT delay a sync or
+failure up to 1 h. The gateway multiplies the time with a random factor: 1 to 1.5
+for `Retry-After`, and 0.5 to 1.5 without it. A failure of a wait request MUST NOT delay a sync or
 invalidate the consent check.
 
 A server that stops or that cannot hold the request SHOULD answer with

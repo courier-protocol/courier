@@ -188,6 +188,13 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         self.waits.open.len()
     }
 
+    /// The next time at which [`Server::take_answers`] can have an answer without another call
+    /// before it. [`Server::next_deadline`] includes it.
+    pub fn next_answer(&self) -> Option<Instant> {
+        let at = self.waits.next_deadline()?;
+        Some(self.retry_at.map_or(at, |t| t.max(at)))
+    }
+
     /// The open wait requests that have an answer now. They are closed after this call. The host
     /// calls it after each other function of the server, and at [`Server::next_deadline`].
     pub fn take_answers(&mut self, now: Instant) -> Vec<(WaitId, SyncResponse)> {

@@ -87,6 +87,7 @@ fn consent(server: &str) -> NetResult {
         name: name(server),
         validity: None,
         blobs: false,
+        wait: false,
     }))
 }
 fn down(tags: &[Eid], m: Vec<u8>) -> Downlink {
@@ -134,12 +135,14 @@ impl Rig {
         Rig::with_config(Config::default(), names)
     }
     fn with_config(c: Config, names: &[&str]) -> Rig {
+        let waits = c.wait;
         let mut r = Rig::new(c);
         let names = names
             .iter()
             .map(|n| SavedName {
                 name: name(n),
                 blobs: true,
+                waits,
                 valid_for: Duration::from_hours(24),
             })
             .collect();
@@ -971,6 +974,7 @@ fn consent_body_must_fit() {
             name: name(n),
             validity: None,
             blobs: true,
+            wait: false,
         }))
     };
     for bad in [
@@ -1052,6 +1056,7 @@ fn consent_validity_is_bounded_and_renewed_on_demand() {
                 name: name(A),
                 validity,
                 blobs: false,
+                wait: false,
             })),
         );
         r.close(c);
@@ -1209,7 +1214,7 @@ fn at_most_4_names_per_hint() {
     let names = ["n0.example", "n1.example", "n2.example", "n3.example"];
     for (i, n) in names.iter().enumerate() {
         let mut s = crate::server::Server::new(name(A).hint(), Instant(10 - i as u64));
-        s.check_passed(Instant(10 - i as u64), 86_400, false);
+        s.check_passed(Instant(10 - i as u64), 86_400, false, false);
         r.g.servers.insert(name(n), s);
     }
     r.open(1, A, eid(1));
@@ -2749,6 +2754,7 @@ fn random_events_keep_the_invariants() {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let c = Config {
             cache_bytes: 20_000,
+            wait: seed % 2 == 1,
             ..phone(&[A])
         };
         let mut r = Rig::new(c);
@@ -2757,7 +2763,7 @@ fn random_events_keep_the_invariants() {
         let mut passed = std::collections::BTreeSet::new();
         let mut given = std::collections::BTreeSet::new();
         let mut next_conn = 0;
-        let mut syncs = 0;
+        let (mut syncs, mut waits) = (0, 0);
         for _ in 0..3000 {
             let x = rng.next_u32() as usize;
             let k = x / 1000;
@@ -2827,7 +2833,22 @@ fn random_events_keep_the_invariants() {
                         (_, 2) => Err(NetError::TooLarge),
                         (NetRequest::Consent { name }, _) => {
                             passed.insert(name.clone());
-                            consent(name.as_str())
+                            let mut answer = consent(name.as_str());
+                            if let Ok(NetResponse::Consent(c)) = &mut answer {
+                                c.wait = !k.is_multiple_of(5);
+                            }
+                            answer
+                        }
+                        (NetRequest::Wait { body, .. }, _) => {
+                            let near = body.near.iter().filter(|_| k.is_multiple_of(3));
+                            let m = |j| msg((k % 300) as u16, 4 + (k + j) % 1149);
+                            Ok(NetResponse::Sync(SyncResponse {
+                                downlinks: near
+                                    .enumerate()
+                                    .map(|(j, n)| down(&[n.eid], m(j)))
+                                    .collect(),
+                                ..SyncResponse::default()
+                            }))
                         }
                         (NetRequest::Sync { body, .. }, z) => {
                             let status =
@@ -2887,6 +2908,7 @@ fn random_events_keep_the_invariants() {
                         );
                         open.push((conn, vec![n, m], 0));
                     }
+                    Action::Cancel { id } => pending.retain(|(i, _)| *i != id),
                     Action::Disconnect { conn } => open.retain(|(c, ..)| *c != conn),
                     Action::Write { conn, frame } => {
                         assert!(open.iter().any(|(c, ..)| *c == conn));
@@ -2901,6 +2923,13 @@ fn random_events_keep_the_invariants() {
                                 assert!(given.contains(&(name.as_str().to_string(), u.msg.clone())));
                             }
                         }
+                        if let NetRequest::Wait { name, body } = &request {
+                            waits += 1;
+                            assert!(passed.contains(name), "wait without a passed check");
+                            assert!(WaitRequest::decode(&body.encode().unwrap()).is_ok());
+                            let same = |q: &NetRequest| matches!(q, NetRequest::Wait { name: n, .. } if n == name);
+                            assert!(!pending.iter().any(|(_, q)| same(q)), "two open requests");
+                        }
                         pending.push((id, request));
                     }
                 }
@@ -2908,6 +2937,7 @@ fn random_events_keep_the_invariants() {
             }
         }
         assert!(syncs > 20, "the run covers little: {syncs}");
+        assert_eq!(waits > 20, seed % 2 == 1, "{waits} waits");
     }
 }
 
@@ -3052,4 +3082,440 @@ fn useless_wake_sessions_are_limited() {
     assert!(!wake(&mut r, addr(100)));
     r.run(Duration::from_hours(1));
     assert!(wake(&mut r, addr(101)));
+}
+
+// --- Wait (Section 6.8) ---------------------------------------------------------------------
+
+mod wait {
+    use super::*;
+
+    fn rig(names: &[&str]) -> Rig {
+        let config = Config {
+            wait: true,
+            ..Config::default()
+        };
+        Rig::with_config(config, names)
+    }
+    fn s(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    impl Rig {
+        fn cancels(&mut self) -> Vec<RequestId> {
+            let mut v = vec![];
+            self.out.retain(|a| match a {
+                Action::Cancel { id } => {
+                    v.push(*id);
+                    false
+                }
+                _ => true,
+            });
+            v
+        }
+        /// The wait requests since the last call. Syncs get an empty answer.
+        fn waits(&mut self) -> Vec<(RequestId, String, WaitRequest)> {
+            let mut v = vec![];
+            for (id, n) in self.net() {
+                match n {
+                    NetRequest::Wait { name, body } => {
+                        let b = body.encode().unwrap();
+                        assert!(b.len() <= SYNC_BODY_MIN_ACCEPTED);
+                        assert_eq!(WaitRequest::decode(&b).unwrap(), body);
+                        v.push((id, name.as_str().to_owned(), body));
+                    }
+                    NetRequest::Sync { .. } => self.ok(id, SyncResponse::default()),
+                    other => panic!("{other:?}"),
+                }
+            }
+            v
+        }
+        fn one_wait(&mut self) -> (RequestId, WaitRequest) {
+            let mut v = self.waits();
+            assert_eq!(v.len(), 1, "{v:?}");
+            let (id, _, body) = v.remove(0);
+            (id, body)
+        }
+        fn answer(&mut self, id: RequestId, downlinks: Vec<Downlink>) {
+            self.ok(
+                id,
+                SyncResponse {
+                    downlinks,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    fn eids(r: &WaitRequest) -> Vec<Eid> {
+        r.near.iter().map(|n| n.eid).collect()
+    }
+
+    #[test]
+    fn off_by_default_and_only_for_a_server_that_offers_it() {
+        let mut r = Rig::with(&[A]);
+        r.hear(1, A, eid(1), IDLE);
+        r.run(s(5));
+        assert!(r.waits().is_empty());
+
+        // The consent of an old server has no key 4.
+        for offers in [false, true] {
+            let mut r = Rig::new(Config {
+                wait: true,
+                ..Config::default()
+            });
+            r.ev(Event::Online(true));
+            let c = r.open(1, A, eid(1));
+            let id = r.consent_request(A);
+            let mut answer = consent(A);
+            if let Ok(NetResponse::Consent(c)) = &mut answer {
+                c.wait = offers;
+            }
+            r.reply(id, answer);
+            r.run(s(3));
+            assert_eq!(r.waits().len(), usize::from(offers));
+            r.close(c);
+            assert_eq!(r.g.snapshot(r.now).names[0].waits, offers);
+        }
+    }
+
+    #[test]
+    fn a_request_names_the_eids_of_the_last_60_s_of_this_server() {
+        let mut r = rig(&[A, B]);
+        r.hear(1, A, eid(1), IDLE);
+        let (_, w) = r.one_wait();
+        assert_eq!(eids(&w), [eid(1).truncated()]);
+        assert_eq!(w.downlink_budget, None);
+        r.run(s(30));
+        r.hear(2, A, eid(2), IDLE);
+        r.hear(3, B, eid(3), IDLE);
+        r.hear(4, "unknown.example", eid(4), IDLE);
+        let v = r.waits();
+        let of =
+            |n: &str| -> Vec<_> { v.iter().filter(|x| x.1 == n).map(|x| eids(&x.2)).collect() };
+        assert_eq!(of(A), [[eid(2).truncated(), eid(1).truncated()]]);
+        assert_eq!(of(B), [[eid(3).truncated()]]);
+        assert_eq!(r.cancels().len(), 1, "the first request to A");
+        // EID 1 is older than 60 s now.
+        r.run(s(31));
+        let id = v.iter().find(|x| x.1 == A).unwrap().0;
+        r.answer(id, vec![]);
+        let (_, w) = r.one_wait();
+        assert_eq!(eids(&w), [eid(2).truncated()]);
+    }
+
+    #[test]
+    fn one_open_request_and_2_s_between_two_starts() {
+        let mut r = rig(&[A]);
+        r.hear(1, A, eid(1), IDLE);
+        let (mut open, _) = r.one_wait();
+        for i in 2..20u16 {
+            r.hear(i, A, eid(i), IDLE);
+            r.hear(1, A, eid(1), IDLE);
+            r.ms(500);
+        }
+        let started = r.waits();
+        let cancelled = r.cancels();
+        assert_eq!(started.len(), 4, "9 s");
+        for (id, _, _) in started {
+            assert!(cancelled.contains(&open), "one at a time");
+            open = id;
+        }
+        assert!(!cancelled.contains(&open));
+        // The answer to a cancelled request has no effect.
+        r.answer(cancelled[0], vec![down(&[eid(1).truncated()], msg(1, 50))]);
+        assert!(r.connects().is_empty());
+        // An empty answer at once cannot cause more than one request per 2 s.
+        r.run(s(3));
+        let mut n = 0;
+        let end = r.now.plus(s(20));
+        while !r.now.reached(end) {
+            r.hear(1, A, eid(1), IDLE);
+            for (id, _, _) in r.waits() {
+                n += 1;
+                r.answer(id, vec![]);
+            }
+            r.ms(100);
+        }
+        assert!((8..=11).contains(&n), "{n}");
+    }
+
+    #[test]
+    fn no_device_no_request() {
+        let mut r = rig(&[A]);
+        r.hear(1, A, eid(1), IDLE);
+        let (id, _) = r.one_wait();
+        r.run(s(61));
+        r.answer(id, vec![]);
+        assert!(r.waits().is_empty());
+        r.run(s(600));
+        assert!(r.waits().is_empty());
+        r.hear(1, A, eid(1), IDLE);
+        r.one_wait();
+    }
+
+    #[test]
+    fn a_call_connects_at_once_to_a_device_that_was_heard() {
+        let mut r = rig(&[A]);
+        let e = eid(1).truncated();
+        r.hear(1, A, eid(1), IDLE);
+        r.run(s(59));
+        let (id, _) = r.one_wait();
+        // No further advertisement.
+        r.answer(id, vec![down(&[e], msg(1, 50))]);
+        let c = r.connected(1);
+        r.send(c, ENTRY_INFO, 0, &info(&[(A, eid(1))]));
+        assert_eq!(r.frames(c), [Rx::Ack(0), Rx::Msg(0, 0, msg(1, 50))]);
+        // The next request tells the server that the gateway holds it.
+        r.hear(1, A, eid(1), IDLE);
+        r.run(s(2));
+        let (_, w) = r.one_wait();
+        assert_eq!(w.near[0].held, [msg_id(&msg(1, 50))]);
+    }
+
+    #[test]
+    fn a_sync_also_connects_at_once() {
+        for wait in [false, true] {
+            let mut r = Rig::with_config(
+                Config {
+                    wait,
+                    ..Config::default()
+                },
+                &[A],
+            );
+            r.hear(1, A, eid(1), IDLE);
+            r.run(s(2));
+            let sync = r.net().into_iter().find_map(|(id, n)| match n {
+                NetRequest::Sync { .. } => Some(id),
+                _ => None,
+            });
+            r.answer(sync.unwrap(), vec![down(&[eid(1).truncated()], msg(1, 50))]);
+            assert_eq!(r.connects().len(), usize::from(wait));
+        }
+    }
+
+    #[test]
+    fn no_connection_to_an_old_or_changed_address() {
+        // Heard more than 60 s ago.
+        let mut r = rig(&[A]);
+        let call = |e: Eid| vec![down(&[e.truncated()], msg(1, 50))];
+        r.hear(1, A, eid(1), IDLE);
+        let (id, _) = r.one_wait();
+        r.run(s(61));
+        r.answer(id, call(eid(1)));
+        assert!(r.connects().is_empty());
+        // It connects when it hears the device again.
+        r.hear(1, A, eid(1), IDLE);
+        assert_eq!(r.connects(), [addr(1)]);
+
+        // The last advertisement was not connectable.
+        let mut r = rig(&[A]);
+        r.hear(1, A, eid(1), IDLE);
+        r.hear_as(Profile::L, 1, A, eid(1), IDLE, false);
+        let (id, _) = r.one_wait();
+        r.answer(id, call(eid(1)));
+        assert!(r.connects().is_empty());
+
+        // The device changed its address and its EID. The server learns the new EID and gives
+        // the request with its tag.
+        let mut r = rig(&[A]);
+        r.hear(1, A, eid(1), IDLE);
+        let (id, _) = r.one_wait();
+        r.answer(id, call(eid(1)));
+        assert_eq!(r.connects(), [addr(1)]);
+        r.ev(Event::ConnectFailed { addr: addr(1) });
+        r.hear(2, A, eid(2), IDLE);
+        r.run(s(2));
+        let (id, w) = r.one_wait();
+        assert_eq!(eids(&w), [eid(2).truncated(), eid(1).truncated()]);
+        assert_eq!(w.near[0].held.len(), 0);
+        assert_eq!(w.near[1].held.len(), 1);
+        r.answer(id, call(eid(2)));
+        assert_eq!(r.connects(), [addr(2)]);
+    }
+
+    #[test]
+    fn a_call_goes_to_the_last_address_of_the_device() {
+        let mut r = rig(&[A]);
+        for i in 1..=3 {
+            r.hear(i, A, eid(i), IDLE);
+            r.run(s(2));
+        }
+        let id = r.waits().pop().unwrap().0;
+        let tags = [1, 2, 3].map(|i| eid(i).truncated());
+        r.answer(id, vec![down(&tags, msg(1, 50))]);
+        assert_eq!(r.connects(), [addr(3)]);
+    }
+
+    #[test]
+    fn a_server_cannot_wake_devices_of_others_or_again_and_again() {
+        let mut r = rig(&[A, B]);
+        r.hear(1, A, eid(1), IDLE);
+        r.hear(2, B, eid(2), IDLE);
+        let v = r.waits();
+        let b = v.iter().find(|x| x.1 == B).unwrap().0;
+        r.answer(b, vec![down(&[eid(1).truncated()], msg(1, 50))]);
+        assert!(r.connects().is_empty());
+        // The same message again is no reason after 3 connections.
+        let mut n = 0;
+        for _ in 0..20 {
+            r.run(s(70));
+            r.hear(1, A, eid(1), IDLE);
+            for (id, server, _) in r.waits() {
+                if server == A {
+                    r.answer(id, vec![down(&[eid(1).truncated()], msg(2, 50))]);
+                }
+            }
+            for a in r.connects() {
+                n += 1;
+                r.ev(Event::Connected {
+                    addr: a,
+                    conn: ConnId(n),
+                    att_mtu: 247,
+                });
+                r.close(ConnId(n));
+            }
+        }
+        assert_eq!(n, 3);
+    }
+
+    #[test]
+    fn failures_of_a_wait_do_not_stop_the_syncs() {
+        let mut r = rig(&[A]);
+        r.hear(1, A, eid(1), IDLE);
+        let (mut id, _) = r.one_wait();
+        let mut last = Duration::ZERO;
+        for i in 0..12u32 {
+            r.reply(id, Err(NetError::Failed));
+            let at = r.now;
+            loop {
+                r.hear(1, A, eid(1), IDLE);
+                if let Some(w) = r.waits().pop() {
+                    id = w.0;
+                    break;
+                }
+                r.run(s(1));
+            }
+            last = r.now.since(at);
+            let base = (10u64 << i.min(9)).min(3600);
+            let range = base / 2..=base * 3 / 2 + 1;
+            assert!(range.contains(&last.as_secs()), "{i}: {last:?}");
+        }
+        assert!(last > s(1799));
+        // The uplink of a session goes at once.
+        r.reply(id, Err(NetError::Failed));
+        let c = r.open(1, A, eid(1));
+        r.send(c, 0, 1, &msg(9, 40));
+        r.ms(100);
+        assert_eq!(r.sync(A).1.uplinks.len(), 1);
+    }
+
+    #[test]
+    fn retry_after_is_the_least_time_also_after_offline() {
+        let mut r = rig(&[A]);
+        r.hear(1, A, eid(1), IDLE);
+        let (id, _) = r.one_wait();
+        r.reply(
+            id,
+            Err(NetError::Overloaded {
+                retry_after_s: Some(100),
+            }),
+        );
+        r.ev(Event::Online(false));
+        r.ev(Event::Online(true));
+        for _ in 0..99 {
+            r.run(s(1));
+            r.hear(1, A, eid(1), IDLE);
+            assert!(r.waits().is_empty());
+        }
+        for _ in 0..52 {
+            r.run(s(1));
+            r.hear(1, A, eid(1), IDLE);
+        }
+        r.one_wait();
+    }
+
+    #[test]
+    fn an_answer_that_the_gateway_cannot_keep_is_a_failure() {
+        let mut r = Rig::with_config(
+            Config {
+                wait: true,
+                cache_bytes: 1000,
+                ..Config::default()
+            },
+            &[A],
+        );
+        r.hear(1, A, eid(1), IDLE);
+        let (id, w) = r.one_wait();
+        assert_eq!(w.downlink_budget, Some(250));
+        r.answer(id, vec![down(&[eid(1).truncated()], msg(1, 200))]);
+        r.run(s(4));
+        r.hear(1, A, eid(1), IDLE);
+        assert!(r.waits().is_empty());
+    }
+
+    #[test]
+    fn offline_and_lost_requests() {
+        let mut r = rig(&[A]);
+        r.hear(1, A, eid(1), IDLE);
+        let (id, _) = r.one_wait();
+        r.ev(Event::Online(false));
+        assert_eq!(r.cancels(), [id]);
+        r.hear(2, A, eid(2), IDLE);
+        r.run(s(10));
+        assert!(r.waits().is_empty());
+        r.ev(Event::Online(true));
+        let (id, w) = r.one_wait();
+        assert_eq!(w.near.len(), 2);
+        // The transport gives no result: the machine ends the request after 70 s.
+        r.run(s(69));
+        assert!(r.cancels().is_empty());
+        r.run(s(1));
+        assert_eq!(r.cancels(), [id]);
+    }
+
+    #[test]
+    fn a_consent_that_ended_is_renewed_for_a_wait() {
+        let mut r = rig(&[A]);
+        r.hear(1, A, eid(1), IDLE);
+        r.one_wait();
+        r.run(Duration::from_hours(24));
+        r.take();
+        // The sighting interval did not end for a server that answered just now, so only the
+        // wait request needs the check.
+        r.hear(1, A, eid(1), IDLE);
+        let id = r.consent_request(A);
+        r.reply(id, consent(A));
+        r.run(s(2));
+        assert!(
+            r.waits().is_empty(),
+            "the server does not offer it any more"
+        );
+    }
+
+    #[test]
+    fn largest_request() {
+        let mut r = rig(&[A]);
+        for i in 0..1200u16 {
+            r.hear(i, A, eid(i), IDLE);
+        }
+        r.take();
+        r.run(s(2));
+        let (_, w) = r.one_wait();
+        assert_eq!(w.near.len(), WAIT_NEAR_MAX);
+        assert!(!eids(&w).contains(&eid(0).truncated()));
+    }
+
+    #[test]
+    fn many_servers_share_a_limit() {
+        let names: Vec<String> = (0..80).map(|i| format!("s{i}.example")).collect();
+        let list: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut r = rig(&list);
+        for (i, n) in names.iter().enumerate() {
+            r.hear(i as u16, n, eid(i as u16), IDLE);
+        }
+        let v = r.waits();
+        assert_eq!(v.len(), crate::machine::WAITS_MAX);
+        // A place that gets free goes to another server.
+        r.answer(v[0].0, vec![]);
+        assert_eq!(r.waits().len(), 1);
+    }
 }
