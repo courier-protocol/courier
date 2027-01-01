@@ -11,32 +11,94 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use courier_core::consts::{WELL_KNOWN_PATH_TBD, WELL_KNOWN_SYNC_PATH_TBD};
-use courier_core::sync::Consent;
+use courier_core::consts::{
+    WAIT_TIME, WELL_KNOWN_PATH_TBD, WELL_KNOWN_SYNC_PATH_TBD, WELL_KNOWN_WAIT_PATH_TBD,
+};
+use courier_core::sync::{Consent, SyncResponse};
 use courier_core::Instant;
 use courier_server::store::Store;
-use courier_server::{Handler, Server, SourcePrefix, SyncReply};
+use courier_server::{Handler, Server, SourcePrefix, SyncReply, WaitId, WaitReply};
 use rand_core::{CryptoRng, RngCore};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
+use tokio::sync::{oneshot, watch};
 
 /// The parts of a Courier server that HTTP requests reach.
 pub trait Service: Send + Sync + 'static {
     fn consent(&self) -> Consent;
     fn sync(&self, source: IpAddr, body: &[u8]) -> SyncReply;
-    /// Largest sync body in bytes. The HTTP layer reads no more.
+    /// Opens a wait request (Section 6.8). The function returns at once. It runs in the context of
+    /// a tokio runtime. A service whose consent does not offer the resource needs no own version.
+    fn wait(self: &Arc<Self>, _source: IpAddr, _body: &[u8]) -> Wait
+    where
+        Self: Sized,
+    {
+        Wait::Rejected
+    }
+    /// Largest body of a sync or a wait request in bytes. The HTTP layer reads no more.
     fn sync_body_max(&self) -> usize;
     fn blob_map(&self, id: &[u8; 16]) -> Option<Vec<u8>>;
     /// Total size and the bytes from `start` to `end`, limited to the size.
     fn blob_data(&self, id: &[u8; 16], start: usize, end: usize) -> Option<(usize, Vec<u8>)>;
 }
+
+/// Result of [`Service::wait`].
+#[derive(Debug)]
+pub enum Wait {
+    /// Status 200 with this body.
+    Now(SyncResponse),
+    /// The HTTP layer holds the request open for [`WAIT_TIME`].
+    Open(Waiting),
+    Rejected,
+    TooLarge,
+    Overloaded {
+        retry_after_s: u32,
+    },
+}
+
+/// [`WAIT_TIME`] in the type of the standard library.
+const OPEN_TIME: Duration = Duration::from_millis(WAIT_TIME.as_millis());
+
+/// Gateways that wait come back after this time when the server stops.
+const STOP_RETRY_S: u32 = 5;
+
+/// An open wait request. Its place gets free when the value is dropped.
+#[derive(Debug)]
+pub struct Waiting {
+    answer: oneshot::Receiver<SyncResponse>,
+    id: WaitId,
+    closed: Arc<Mutex<Vec<WaitId>>>,
+}
+
+impl Waiting {
+    /// The answer, `Ok(None)` after [`WAIT_TIME`], or an error if the server stops.
+    pub async fn answer(mut self) -> Result<Option<SyncResponse>, Stopped> {
+        match tokio::time::timeout(OPEN_TIME, &mut self.answer).await {
+            Ok(answer) => answer.map(Some).map_err(|_| Stopped),
+            Err(_) => Ok(self.answer.try_recv().ok()),
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        // Not the lock of the server: a sync can hold it for a long time.
+        let mut closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
+        closed.push(self.id);
+    }
+}
+
+/// The server ended its wait requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stopped;
 
 /// One blob outside the lock of the server.
 struct CachedBlob {
@@ -71,7 +133,14 @@ impl Public {
     }
 }
 
-type Locked<'a, R, S, A> = MutexGuard<'a, (Server<R, S>, A)>;
+type Locked<'a, R, S, A> = MutexGuard<'a, Inner<R, S, A>>;
+
+struct Inner<R: RngCore + CryptoRng, S: Store, A> {
+    server: Server<R, S>,
+    app: A,
+    /// The open wait requests. `None` after [`Shared::close_waits`].
+    waits: Option<HashMap<WaitId, oneshot::Sender<SyncResponse>>>,
+}
 
 /// A server and its application behind one lock, with the clock of the server.
 ///
@@ -79,7 +148,13 @@ type Locked<'a, R, S, A> = MutexGuard<'a, (Server<R, S>, A)>;
 /// the blobs are copies outside this lock, so these requests never wait for a sync. The copy
 /// of a blob doubles its memory. Add and remove blobs through [`Shared::with`].
 pub struct Shared<R: RngCore + CryptoRng, S: Store, A> {
-    inner: Mutex<(Server<R, S>, A)>,
+    inner: Mutex<Inner<R, S, A>>,
+    /// Wait requests whose connection ended.
+    closed: Arc<Mutex<Vec<WaitId>>>,
+    /// Next time at which a wait request can have an answer without another request.
+    next_answer: watch::Sender<Option<Instant>>,
+    /// The task that looks at this time runs.
+    answering: AtomicBool,
     public: RwLock<Public>,
     started: std::time::Instant,
     epoch_ms: u64,
@@ -95,7 +170,14 @@ impl<R: RngCore + CryptoRng, S: Store, A: Handler<S::Tx>> Shared<R, S, A> {
         };
         public.follow(&server);
         Shared {
-            inner: Mutex::new((server, app)),
+            inner: Mutex::new(Inner {
+                server,
+                app,
+                waits: Some(HashMap::new()),
+            }),
+            closed: Arc::default(),
+            next_answer: watch::Sender::new(None),
+            answering: AtomicBool::new(false),
             public: RwLock::new(public),
             started: std::time::Instant::now(),
             epoch_ms: epoch.map_or(0, |d| d.as_millis() as u64),
@@ -110,21 +192,62 @@ impl<R: RngCore + CryptoRng, S: Store, A: Handler<S::Tx>> Shared<R, S, A> {
     /// follow the settings and the blobs of the server.
     pub fn with<T>(&self, f: impl FnOnce(&mut Server<R, S>, &mut A, Instant) -> T) -> T {
         let mut guard = self.lock();
-        let (server, app) = &mut *guard;
-        let out = f(server, app, self.now());
+        let inner = &mut *guard;
+        let out = f(&mut inner.server, &mut inner.app, self.now());
+        self.settle(inner);
         let mut public = self.public.write().unwrap_or_else(PoisonError::into_inner);
-        public.follow(server);
+        public.follow(&inner.server);
         out
     }
 
     /// Runs the timers of the server. Call it again after the returned time.
     pub fn tick(&self) -> Duration {
         let mut guard = self.lock();
-        let (s, app) = &mut *guard;
+        let inner = &mut *guard;
         let now = self.now();
-        s.tick(now, app);
-        let next = s.next_deadline().map(|t| t.since(now).as_millis());
+        inner.server.tick(now, &mut inner.app);
+        self.settle(inner);
+        let next = inner.server.next_deadline();
+        let next = next.map(|t| t.since(now).as_millis());
         Duration::from_millis(next.unwrap_or(60_000).clamp(1000, 60_000))
+    }
+
+    /// Sends the answers of the wait requests, and removes those whose connection ended.
+    fn settle(&self, inner: &mut Inner<R, S, A>) {
+        let closed =
+            std::mem::take(&mut *self.closed.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut waits = inner.waits.as_mut();
+        for id in closed {
+            inner.server.close_wait(id);
+            if let Some(w) = &mut waits {
+                w.remove(&id);
+            }
+        }
+        for (id, answer) in inner.server.take_answers(self.now()) {
+            if let Some(waiting) = waits.as_mut().and_then(|w| w.remove(&id)) {
+                // An error means that the gateway went away.
+                let _ = waiting.send(answer);
+            }
+        }
+        let next = inner.server.next_answer();
+        self.next_answer
+            .send_if_modified(|n| std::mem::replace(n, next) != next);
+    }
+
+    /// Ends all open wait requests with status 503 and refuses new ones. Call it when the server
+    /// stops, so that the stop does not wait for them.
+    pub fn close_waits(&self) {
+        let mut guard = self.lock();
+        for (id, _) in guard.waits.take().into_iter().flatten() {
+            guard.server.close_wait(id);
+        }
+    }
+
+    /// Number of open wait requests.
+    pub fn open_waits(&self) -> usize {
+        let mut guard = self.lock();
+        self.settle(&mut guard);
+        guard.server.open_waits()
     }
 
     /// After a panic under the lock the server loads its state from the store again. The
@@ -134,7 +257,7 @@ impl<R: RngCore + CryptoRng, S: Store, A: Handler<S::Tx>> Shared<R, S, A> {
             log::error!("a panic happened under the lock of the server; it continues");
             self.inner.clear_poison();
             let mut guard = poisoned.into_inner();
-            guard.0.distrust_memory();
+            guard.server.distrust_memory();
             guard
         })
     }
@@ -142,6 +265,45 @@ impl<R: RngCore + CryptoRng, S: Store, A: Handler<S::Tx>> Shared<R, S, A> {
     fn blob(&self, id: &[u8; 16]) -> Option<Arc<CachedBlob>> {
         let public = self.public.read().unwrap_or_else(PoisonError::into_inner);
         public.blobs.get(id).cloned()
+    }
+}
+
+/// Looks for answers at the time that the server gives: the other gateways get a request some
+/// seconds after the first one.
+async fn answer_later<R, S, A>(
+    shared: Weak<Shared<R, S, A>>,
+    mut next: watch::Receiver<Option<Instant>>,
+) where
+    R: RngCore + CryptoRng + Send + 'static,
+    S: Store + Send + 'static,
+    A: Handler<S::Tx> + Send + 'static,
+{
+    loop {
+        let at = *next.borrow_and_update();
+        if let Some(at) = at {
+            let Some(now) = shared.upgrade().map(|s| s.now()) else {
+                return;
+            };
+            // Not in a tight loop if the store fails.
+            let wait = at.since(now).as_millis().max(10);
+            let sleep = tokio::time::sleep(Duration::from_millis(wait));
+            tokio::select! {
+                changed = next.changed() => match changed {
+                    Ok(()) => continue,
+                    Err(_) => return,
+                },
+                () = sleep => {}
+            }
+            let Some(s) = shared.upgrade() else { return };
+            let look = move || {
+                let mut guard = s.lock();
+                s.settle(&mut guard);
+            };
+            // A panic is in the log, and the lock survives it.
+            let _ = tokio::task::spawn_blocking(look).await;
+        } else if next.changed().await.is_err() {
+            return;
+        }
     }
 }
 
@@ -157,11 +319,50 @@ where
     }
     fn sync(&self, source: IpAddr, body: &[u8]) -> SyncReply {
         let mut guard = self.lock();
-        let (server, app) = &mut *guard;
-        server.sync(self.now(), source, body, app)
+        let inner = &mut *guard;
+        let reply = inner.server.sync(self.now(), source, body, &mut inner.app);
+        self.settle(inner);
+        reply
+    }
+    fn wait(self: &Arc<Self>, source: IpAddr, body: &[u8]) -> Wait {
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        if inner.waits.is_none() {
+            return Wait::Overloaded {
+                retry_after_s: STOP_RETRY_S,
+            };
+        }
+        // The places of closed requests are free before the limits count.
+        self.settle(inner);
+        let reply = inner
+            .server
+            .open_wait(self.now(), source, body, &mut inner.app);
+        let out = match reply {
+            WaitReply::Now(answer) => Wait::Now(answer),
+            WaitReply::Open(id) => {
+                let (tx, answer) = oneshot::channel();
+                if let Some(w) = &mut inner.waits {
+                    w.insert(id, tx);
+                }
+                Wait::Open(Waiting {
+                    answer,
+                    id,
+                    closed: self.closed.clone(),
+                })
+            }
+            WaitReply::Rejected => Wait::Rejected,
+            WaitReply::TooLarge => Wait::TooLarge,
+            WaitReply::Overloaded { retry_after_s } => Wait::Overloaded { retry_after_s },
+        };
+        self.settle(inner);
+        if !self.answering.swap(true, Ordering::Relaxed) {
+            let next = self.next_answer.subscribe();
+            tokio::spawn(answer_later(Arc::downgrade(self), next));
+        }
+        out
     }
     fn sync_body_max(&self) -> usize {
-        let limit = self.lock().0.config().limits.sync_body_bytes;
+        let limit = self.lock().server.config().limits.sync_body_bytes;
         limit.max(courier_core::consts::SYNC_BODY_MIN_ACCEPTED)
     }
     fn blob_map(&self, id: &[u8; 16]) -> Option<Vec<u8>> {
@@ -194,6 +395,7 @@ pub fn router<S: Service>(service: Arc<S>) -> Router {
     Router::new()
         .route(WELL_KNOWN_PATH_TBD, get(consent::<S>))
         .route(WELL_KNOWN_SYNC_PATH_TBD, post(sync::<S>).layer(limit))
+        .route(WELL_KNOWN_WAIT_PATH_TBD, post(wait::<S>).layer(limit))
         .route("/.well-known/courier/blob/{id}/map", get(map::<S>))
         .route("/.well-known/courier/blob/{id}/data", get(data::<S>))
         .with_state(service)
@@ -210,7 +412,8 @@ pub struct ServeOptions {
     /// Time for one HTTP/1.1 request header, also on a connection that waits for its next
     /// request.
     pub header_timeout: Duration,
-    /// Time for the body of one request and for its processing. The answer is 408 after it.
+    /// Time for the body of one request and for its processing. The answer is 408 after it. A wait
+    /// request has [`WAIT_TIME`] in addition. Keep `idle_timeout` above [`WAIT_TIME`].
     pub request_timeout: Duration,
     /// A connection ends after this time without a byte in either direction.
     pub idle_timeout: Duration,
@@ -296,6 +499,8 @@ pub async fn serve_with<S: Service>(
         .keep_alive_timeout(options.idle_timeout / 2);
     let timeout = options.request_timeout;
     let limited = move |request: Request, next: Next| async move {
+        let waits = request.uri().path() == WELL_KNOWN_WAIT_PATH_TBD;
+        let timeout = timeout + if waits { OPEN_TIME } else { Duration::ZERO };
         match tokio::time::timeout(timeout, next.run(request)).await {
             Ok(response) => response,
             Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
@@ -475,6 +680,30 @@ async fn sync<S: Service>(
             (code, [(RETRY_AFTER, retry_after_s.to_string())]).into_response()
         }
         _ => code.into_response(),
+    }
+}
+
+async fn wait<S: Service>(
+    State(s): State<Arc<S>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Bytes,
+) -> Response {
+    let opened = tokio::task::spawn_blocking(move || s.wait(peer.ip(), &body)).await;
+    let busy = |retry_after_s: u32| {
+        let h = [(RETRY_AFTER, retry_after_s.to_string())];
+        (StatusCode::SERVICE_UNAVAILABLE, h).into_response()
+    };
+    match opened {
+        Ok(Wait::Now(r)) => cbor(r.encode()),
+        Ok(Wait::Open(w)) => match w.answer().await {
+            Ok(Some(r)) => cbor(r.encode()),
+            Ok(None) => StatusCode::NO_CONTENT.into_response(),
+            Err(Stopped) => busy(STOP_RETRY_S),
+        },
+        Ok(Wait::Rejected) => StatusCode::BAD_REQUEST.into_response(),
+        Ok(Wait::TooLarge) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        Ok(Wait::Overloaded { retry_after_s }) => busy(retry_after_s),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 

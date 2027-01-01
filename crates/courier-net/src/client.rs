@@ -2,8 +2,8 @@
 
 use crate::{CONSENT_MAX, MEDIA_TYPE_CBOR, PORT, SYNC_RESPONSE_MAX};
 use courier_core::consts::{
-    BLOB_BLOCK, BLOB_HASH_LEN, BLOB_MAX, WELL_KNOWN_BLOB_PREFIX_TBD, WELL_KNOWN_PATH_TBD,
-    WELL_KNOWN_SYNC_PATH_TBD,
+    BLOB_BLOCK, BLOB_HASH_LEN, BLOB_MAX, WAIT_TIME, WELL_KNOWN_BLOB_PREFIX_TBD,
+    WELL_KNOWN_PATH_TBD, WELL_KNOWN_SYNC_PATH_TBD, WELL_KNOWN_WAIT_PATH_TBD,
 };
 use courier_gateway::{addr, Consent, NetError, NetRequest, NetResponse, NetResult, RequestId};
 use courier_gateway::{ServerName, SyncResponse, Transport};
@@ -14,9 +14,12 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Time for a wait request. The gateway machine ends it 5 s later.
+const WAIT_REQUEST_TIMEOUT: Duration = Duration::from_secs(WAIT_TIME.as_secs() + 15);
 /// The client resolves a name again after this time.
 const RESOLUTION_LIFETIME: Duration = Duration::from_secs(300);
 /// Names with an open client.
@@ -56,6 +59,8 @@ struct Shared {
 pub struct HttpsTransport {
     shared: Arc<Shared>,
     results: mpsc::UnboundedSender<(RequestId, NetResult)>,
+    /// Running wait requests.
+    waits: HashMap<RequestId, AbortHandle>,
 }
 
 impl HttpsTransport {
@@ -66,18 +71,38 @@ impl HttpsTransport {
             config,
             clients: Mutex::default(),
         });
-        (HttpsTransport { shared, results }, rx)
+        let waits = HashMap::new();
+        (
+            HttpsTransport {
+                shared,
+                results,
+                waits,
+            },
+            rx,
+        )
     }
 }
 
 impl Transport for HttpsTransport {
     fn start(&mut self, id: RequestId, request: NetRequest) {
         let (shared, results) = (self.shared.clone(), self.results.clone());
-        tokio::spawn(async move {
+        let waits = matches!(request, NetRequest::Wait { .. });
+        let task = tokio::spawn(async move {
             let result = shared.run(request).await;
             // The receiver is gone only when the gateway stops.
             let _ = results.send((id, result));
         });
+        if waits {
+            self.waits.retain(|_, t| !t.is_finished());
+            self.waits.insert(id, task.abort_handle());
+        }
+    }
+
+    fn cancel(&mut self, id: RequestId) {
+        // The server sees the end of the stream, or of the connection with HTTP/1.1.
+        if let Some(task) = self.waits.remove(&id) {
+            task.abort();
+        }
     }
 }
 
@@ -208,6 +233,7 @@ impl Shared {
         let name = match &request {
             NetRequest::Consent { name }
             | NetRequest::Sync { name, .. }
+            | NetRequest::Wait { name, .. }
             | NetRequest::BlobMap { name, .. }
             | NetRequest::BlobData { name, .. } => name.clone(),
         };
@@ -265,6 +291,22 @@ async fn send(client: &Client, name: &ServerName, request: NetRequest) -> NetRes
             let body = cbor(r, SYNC_RESPONSE_MAX).await?;
             let sync = SyncResponse::decode(&body).map_err(|_| NetError::Failed)?;
             Ok(NetResponse::Sync(sync))
+        }
+        NetRequest::Wait { body, .. } => {
+            let body = body.encode().map_err(|_| NetError::Failed)?;
+            let r = client
+                .post(url(name, WELL_KNOWN_WAIT_PATH_TBD))
+                .header(CONTENT_TYPE, MEDIA_TYPE_CBOR)
+                .header(ACCEPT, MEDIA_TYPE_CBOR)
+                .timeout(WAIT_REQUEST_TIMEOUT)
+                .body(body);
+            let r = r.send().await.map_err(failure)?;
+            if r.status() == StatusCode::NO_CONTENT {
+                return Ok(NetResponse::Sync(SyncResponse::default()));
+            }
+            let body = cbor(r, SYNC_RESPONSE_MAX).await?;
+            let answer = SyncResponse::decode(&body).map_err(|_| NetError::Failed)?;
+            Ok(NetResponse::Sync(answer))
         }
         NetRequest::BlobMap { blob_id, .. } => {
             let r = client.get(url(name, &blob_path(&blob_id, "map")));
