@@ -43,6 +43,8 @@ const MAP_RULES: &[&str] = &[
     "uplink",
     "sync-response",
     "downlink",
+    "wait-request",
+    "near",
     "courier-fetch-args",
     "fw-offer",
     "fw-control",
@@ -173,12 +175,14 @@ fn samples() -> Vec<(&'static str, Vec<u8>, Recode)> {
             name: name("iot.example.com"),
             validity: None,
             blobs: false,
+            wait: false,
         },
         Consent {
             versions: vec![1, 2, 300],
             name: name(&long_name()),
             validity: Some(300),
             blobs: true,
+            wait: true,
         },
     ] {
         out.push(("consent", c.encode().unwrap(), recode!(alloc Consent)));
@@ -223,6 +227,27 @@ fn samples() -> Vec<(&'static str, Vec<u8>, Recode)> {
             "sync-request",
             r.encode().unwrap(),
             recode!(alloc SyncRequest),
+        ));
+    }
+
+    for (near, held, downlink_budget) in [(1, 0, None), (1000, 1, Some(0)), (2, 16, Some(65_536))] {
+        let r = WaitRequest {
+            near: (0..near)
+                .map(|n| Near {
+                    eid: if n % 2 == 0 {
+                        Eid::full([7; 8])
+                    } else {
+                        Eid::short([8; 6])
+                    },
+                    held: vec![[9; 8]; held],
+                })
+                .collect(),
+            downlink_budget,
+        };
+        out.push((
+            "wait-request",
+            r.encode().unwrap(),
+            recode!(alloc WaitRequest),
         ));
     }
 
@@ -417,9 +442,9 @@ fn the_tests_cover_every_map_of_the_specification() {
         .filter(|r| !NOT_IMPLEMENTED.contains(r))
         .collect();
     assert_eq!(in_spec, MAP_RULES.iter().copied().collect());
-    // `sighting`, `uplink` and `downlink` occur inside the sync messages.
+    // The other rules occur inside the sync and the wait messages.
     let direct: BTreeSet<&str> = samples().iter().map(|s| s.0).collect();
-    let nested = BTreeSet::from(["sighting", "uplink", "downlink"]);
+    let nested = BTreeSet::from(["sighting", "uplink", "downlink", "near"]);
     assert_eq!(&direct | &nested, in_spec);
 }
 

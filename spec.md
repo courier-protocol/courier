@@ -109,6 +109,7 @@ The licence of this document is the Apache License, Version 2.0.
     - [6.5. Forwarding Rules](#65-forwarding-rules)
     - [6.6. Server Rules for Downlinks](#66-server-rules-for-downlinks)
     - [6.7. Gateway Caches](#67-gateway-caches)
+    - [6.8. Wait](#68-wait)
 - [7. Blob Transfer](#7-blob-transfer)
     - [7.1. Format](#71-format)
     - [7.2. Server Resources](#72-server-resources)
@@ -1057,6 +1058,13 @@ one of these conditions is true:
   connections for more than 10 unknown hints per hour. It MUST NOT make
   more than 3 such connections per hour for the same hint.
 
+A gateway that receives a downlink with the `wake` flag checks these
+conditions at once for the advertisements of the last 60 s. If a tag of
+the downlink matches the EID of such an advertisement and the
+advertisement was connectable, the gateway SHOULD connect to its address
+without a further advertisement. If this connection fails, the gateway
+connects when it receives the next advertisement of the device.
+
 A gateway MUST NOT connect while the `CLAIM` flag is 1, unless it is a
 tool for the local claim (Section 8.7).
 
@@ -1387,6 +1395,7 @@ support HTTP/2 [RFC9113]. All resources are below `/.well-known/courier`
 |----------|--------|-----|
 | `/.well-known/courier` | GET | Consent (Section 6.1) |
 | `/.well-known/courier/sync` | POST | Sync (Sections 6.2 to 6.4) |
+| `/.well-known/courier/wait` | POST | Wait (Section 6.8) |
 | `/.well-known/courier/blob/...` | GET | Blobs (Section 7.2) |
 
 Request and response bodies are CBOR with the media type
@@ -1394,7 +1403,8 @@ Request and response bodies are CBOR with the media type
 
 A gateway MUST NOT send credentials, cookies, a client certificate or an
 identifier of itself. A gateway MUST NOT follow redirects on these
-resources. A gateway MUST NOT send a sync request as TLS early data.
+resources. A gateway MUST NOT send a sync request or a wait request as
+TLS early data.
 
 ### 6.1. Discovery and Consent
 
@@ -1421,7 +1431,7 @@ a device to a host, it MUST complete the consent check for this name:
    with a `consent` body.
 
 Steps 1 to 3 apply to every connection that the gateway opens to a
-server, including the connections for sync and for blobs.
+server, including the connections for sync, for wait and for blobs.
 
 ```cddl
 consent = {
@@ -1429,6 +1439,7 @@ consent = {
   1 => server-name,       ; MUST equal the requested name
   ? 2 => uint .ge 300,    ; validity in seconds, default 86400, at most 604800
   ? 3 => true,            ; the server offers blobs (Section 7.2)
+  ? 4 => true,            ; the server offers wait (Section 6.8)
   * ext-key => any,
 }
 ```
@@ -1814,6 +1825,124 @@ A gateway MUST discard entries whose TTL ended. If the cache is full,
 the gateway removes the oldest entry of the `server-name` that uses the
 largest share. Under the rule of Section 4.3, a gateway that cannot
 store an uplink sends NACK with reason 1 in place of the ACK.
+
+### 6.8. Wait
+
+Wait is OPTIONAL for gateways and servers. It shortens the time until a
+downlink request reaches a device that is near a gateway that is online.
+Without it, the gateway asks for the downlinks of a device again only
+after the sighting interval (Section 6.4).
+
+The gateway sends `POST /.well-known/courier/wait` with the EIDs that it
+hears. The server holds the request open. It answers when a downlink
+request for one of the devices is pending, or after 50 s.
+
+```
+Device               Gateway                             Server
+  | advertisement       |                                   |
+  | ------------------> | POST /.well-known/courier/wait    |
+  |                     |   wait-request: EIDs -----------> |
+  |                     |                                   | the application
+  |                     |                                   | sends a request
+  |                     | <------ 200, sync-response:       |
+  |                     |         downlink                  |
+  | connection          |                                   |
+  | <------------------ |                                   |
+  | MSG downlink        |                                   |
+  | <------------------ |                                   |
+  | MSG response        |                                   |
+  | ------------------> | POST /.well-known/courier/sync -> |
+  |                     |                                   |
+
+          Figure 17: A Downlink Request during a Wait
+```
+
+```cddl
+wait-request = {
+  0 => 1,                 ; Courier version
+  1 => [+ near],          ; at most 1000 entries
+  ? 3 => uint,            ; downlink budget as in the sync-request
+  * ext-key => any,
+}
+near = {
+  1 => eid,
+  ? 2 => [+ msg-id],      ; downlink requests that the gateway holds for this
+                          ; EID, at most 16
+  * ext-key => any,
+}
+```
+
+**Use.** A server that offers the resource sets key 4 of `consent`. A
+gateway MUST NOT send a wait request to a server whose `consent` does not
+contain this key. A gateway that does not know the key ignores it
+(Section 2.4). Sync does not change for a server or a gateway with or
+without wait.
+
+**Gateway.** The following rules apply:
+
+- A gateway MUST NOT have more than one open wait request per
+  `server-name`.
+- A wait request contains only EIDs that the gateway received in the last
+  60 s and whose hint matches a cached name of this server. If more than
+  1000 EIDs match, the gateway selects the most recent ones. Without
+  such an EID the gateway sends no wait request.
+- Key 2 contains the `msg-id` of each downlink without key 5 that the
+  gateway holds for this server and that has the tag of this EID. If the
+  gateway holds more than 16, it selects the most recent ones.
+- A wait request does not replace the sighting of an EID in a sync. It
+  MUST NOT contain a location, an RSSI value or an identifier of the
+  gateway.
+- When the gateway receives a new EID that belongs into the wait request,
+  it SHOULD cancel the open request and send a new one. It MUST NOT
+  start two wait requests to one server within 2 s.
+- After status 200 or 204 the gateway sends the next wait request under
+  the same rules.
+- A gateway that goes offline cancels its wait requests.
+
+**Server.** The server resolves each EID in the window of Section 3.3
+when the request arrives. It MUST NOT use a wait request as evidence for
+the EID window, and it SHOULD NOT store it as a sighting. It ignores
+an EID that does not resolve. It gives the gateway no information about
+which EIDs resolved.
+
+The server answers with status 200 and a `sync-response` (Section 6.4)
+that contains only key 2, or with status 204 and no body. These rules
+apply:
+
+- The response contains pending downlink requests (Section 6.6) of the
+  resolved devices, each with the tags of EIDs that the wait request
+  named. It MUST NOT contain tags of other EIDs. It MUST NOT contain a
+  response to an uplink.
+- The server omits a downlink request whose `msg-id` is in key 2 of each
+  EID of this device in the wait request.
+- If such a downlink request is pending when the wait request arrives,
+  the server answers at once.
+- If a downlink request becomes pending while several wait requests name
+  its device, the server answers one of them. It SHOULD select this one at
+  random. If the server did not verify the response 5 s later, it
+  answers all other open wait requests that name the device. A downlink
+  request that the server already gave in a sync response is treated as
+  if it had answered a wait request at this time.
+- The server answers with status 204 if 50 s passed without a downlink
+  request.
+- The server MUST limit the open wait requests in total and SHOULD limit
+  them per source address. It answers a request above a limit with
+  status 503 or 429.
+
+The answer changes no state of the downlink request. The server also
+gives the request to each later sync that reports the device.
+
+**Failures.** The status codes 400, 413, 429 and 503 have the meaning of
+Section 6.4. After a failure, or a status other than 200 and 204, the
+gateway waits before the next wait request. This time is the value of
+`Retry-After`. Without this header it is 10 s and doubles with each further
+failure up to 1 h. The gateway multiplies it with a random factor from
+0.5 to 1.5. A failure of a wait request MUST NOT delay a sync or
+invalidate the consent check.
+
+A server that stops or that cannot hold the request SHOULD answer with
+503. An HTTP client or proxy on the path can end an idle request early.
+The gateway treats this as a failure.
 
 
 ## 7. Blob Transfer
@@ -2599,6 +2728,9 @@ had no external cryptographic review (Section 2.3).
 | Report sightings or locations that are false | Possible for EIDs that the attacker heard. Not possible for other EIDs, because EIDs cannot be predicted (Section 6.6). Relay of an advertisement in real time is possible. |
 | Move the EID window of the server with old EIDs or false ages | Prevented. Evidence only raises the window, and `age` is not used (Section 3.3). |
 | Receive downlinks for a device that is not near | Possible only with a relayed or recently heard EID. The copies are OSCORE-protected and the server keeps distributing. |
+| Name EIDs in a wait request and drop the downlink request (Section 6.8) | Delays the delivery by 5 s at most if another gateway near the device waits. Without another waiting gateway the request waits for the next sync, as without the resource. The number of hostile wait requests does not change the 5 s. |
+| Learn by a wait request when the server sends a request to a device | Possible only for an EID that the attacker received. A sync gives the same downlink request, but only when the attacker asks. With wait the attacker learns the time of the request to less than one second. |
+| Use up the open wait requests of a server | Possible for an attacker with many addresses. The gateways then get 503, and downlink requests arrive with the next sync as without the resource. |
 | Use up the copies for offline gateways | Limited to 2 of 8 copies per source prefix. An attacker with four prefixes can take all copies of a message for 6 h. The online path is not affected (Section 6.6). |
 | Evict pending handshake sessions in the server | Possible for an attacker with many addresses or in the same address prefix. The device can start again after 24 h and 3 offers of the combined request (Section 8.3). |
 | Start a recovery with a forged 4.01 | Possible only if the device verified no response for `T_401` (1 h to 24 h), and at most once per 24 h. The device then shows `EID_hs` for at most 72 h (Section 8.5). The limit of one recovery per 24 h does not depend on `T_401`. A device that a person carries SHOULD use 24 h. |
@@ -2629,6 +2761,7 @@ had no external cryptographic review (Section 2.3).
 | Receive data of devices of other servers | Prevented. Gateways separate state by server name (Section 6.2). The messages are protected in any case. |
 | Queue downlinks for devices of other servers | Prevented. A gateway delivers a downlink only through an entry that names the sending server (Section 6.4). |
 | Choose a name whose hint equals that of another server | Possible with about 2^32 hash operations. The attacker receives sightings without location for the EIDs of the other server (Section 6.2). It cannot resolve them. |
+| Make a gateway connect to devices again and again with the `wake` flag | Possible only for a device that lists the name of the attacker, or whose hint equals that of the attacker. Wait removes the delay until the next sync. The limits are the connection budget of the device and the limit of 3 deliveries per downlink and EID. A downlink with a new `msg-id` ends the hold-down (Sections 4.6, 6.4). |
 | Use gateways as storage | Limited by the cache shares (Sections 6.7, 7.5). |
 | Remove the claim permission of a device | Prevented. The manufacturer sets the permission (Section 8.7). |
 
@@ -2682,6 +2815,13 @@ following:
 - A `blob-id` shows the product and the version. The requested units can
   distinguish devices. Rule 8 of Section 7.4 reduces this and does not
   remove it.
+
+A wait request tells the server more often which devices are near one
+source address: a new request follows each change of the EIDs, where a
+sync reports an EID once per sighting interval. The request contains no
+location and no RSSI. The open connection also shows the server how long the
+gateway is online. A gateway on a personal device SHOULD send wait
+requests only if its operator permits it.
 
 A gateway sees the names of the servers it serves. A network observer
 sees these names in DNS and in SNI.
@@ -2741,6 +2881,13 @@ storage times, not from measurements.
 | Downlink TTL | at most 24 h | 6.4 |
 | Tags per downlink | at most 98 (24 h) | 6.6 |
 | Copies for offline gateways | 8 per message in 6 h, 2 per source prefix | 6.6 |
+| Wait: duration of an open request | 50 s | 6.8 |
+| Wait: open requests per gateway and server name | 1 | 6.8 |
+| Wait: age of an EID in the request, and of an advertisement for a connection at once | at most 60 s | 4.6, 6.8 |
+| Wait: EIDs per request, `msg-id` values per EID | 1000, 16 | 6.8 |
+| Wait: time between the starts of two requests | at least 2 s | 6.8 |
+| Wait: time until the other gateways get the downlink request | 5 s | 6.8 |
+| Wait: time after a failure | 10 s, doubling to 1 h, x (0.5 to 1.5) | 6.8 |
 | Blob size, block size | 1 MiB, 4096 bytes | 7.1 |
 | Blob sessions | 4 per hour | 7.4 |
 | Blob fetch per server name in a gateway | 4 MiB per hour, 4 failed requests per hour | 7.5 |
@@ -3045,6 +3192,9 @@ Wake advertisement, 21 bytes:
 | `info`, four entries, 100-byte names, keys 3 and 4 | 461 |
 | `info`, eight entries, 100-byte names, keys 3 and 4 | 909 |
 | `consent`, 15-byte name, keys 2 and 3 | 29 |
+| `consent`, 15-byte name, keys 2, 3 and 4 | 31 |
+| Wait request, one EID | 16 |
+| Wait request, one EID with one `msg-id` | 27 |
 | Sync request, one sighting | 18 |
 | Sync request, one sighting with RSSI and location | 34 |
 | Sync request, one uplink of 47 bytes | 68 |
@@ -3342,7 +3492,7 @@ This appendix is informative. It lists the points that this version of
 the document does not define. The author has not decided them. Entry D-1
 is the most urgent one. The entries D-2 to D-16 concern security. The
 entries D-17 to D-31 concern interoperability. The entries D-32 and D-33
-concern security.
+concern security. The entries D-34 and D-35 concern Section 6.8.
 
 The column "Present implementation" states what the implementation in
 the repository of this document does. It gives the gap number of the
@@ -3385,6 +3535,9 @@ same kind.
 | D-31 | 8.5, 8.9 | Does "RECOMMENDED" in the list of Section 8.5 apply to the 30 days or to the start of the key update? Section 8.9 permits a separate BLE address per entry. Sections 3.3 and 4.1 name one address. | Devices can differ in the interval of the key update and in the number of addresses. | The constant for the key update interval is 30 days. |
 | D-32 | 5.6, 8.5 | Does the server tell the device under CUR which context set it held before the recovery? | The 4.01 response that ends an uplink under PREV is not authenticated. A gateway that relays a recovery can therefore end uplinks (Section 8.8). An optional key in the `ctl-down` of the response to the combined request could carry the first uplink `kid` of the set that the handshake replaced. If it equals PREV of the device, the server still has the set, and a 4.01 response ends nothing. If it differs or says "none", the device ends the uplinks under PREV at once and needs no 4.01 response. A receiver ignores an unknown key, so old devices and servers continue to work. | The device uses the 4.01 response (Section 8.5). The key does not exist. |
 | D-33 | 5.6, 8.6 | How does a device prefer the reserve key after a theft of the first key? | Both credentials have equal rights. An attacker with the stolen first key can complete a recovery and replace the home record, also with the largest version, before the operator reaches the device. A rank per credential could prevent this: the device stores the rank of the credential that authenticated the context, and a record that arrived under a higher rank cannot be replaced under a lower rank. A handshake with the reserve key then takes the device back from the attacker. The rule needs a limit for the version, for example a largest step per record, or a separate version per rank. Otherwise an attacker uses the largest version and blocks the operator. With a rank, the theft of the reserve key is worse than the theft of the first key, so the operator must keep it offline. The rank needs a new key in the home record, and old devices ignore it. | The device treats both credentials the same and accepts each higher version (Section 8.6). |
+| D-34 | 6.8 | How does a gateway in the cloud of one operator, or a group of gateways behind one address, share the limit per source address? | A server that limits open wait requests per source address can refuse honest gateways behind one NAT. These gateways then work as without wait. | The server permits 32 open requests per source prefix by default. The value is a setting. |
+| D-35 | 6.8 | Is 5 s the correct time before the other gateways get a downlink request? | A connection with BLE often takes longer than 5 s. Two or more gateways can then connect to one device one after the other, and each connection uses a token of its budget (Section 4.6). A longer time gives a hostile gateway a longer delay. | The time is a constant of 5 s. It is not measured with several gateways. |
+
 
 ## Appendix E. Change Log
 
@@ -3393,6 +3546,7 @@ since the first public version of this document.
 
 | Change | Section | Text | Reason |
 |--------|---------|------|--------|
+| CR-35 | 4.6, 6, 6.1, 6.8, 8.8, 8.9, 9 | New OPTIONAL resource `/.well-known/courier/wait` and key 4 in `consent`. A gateway that receives a downlink with `wake` connects at once to a device that it received in the last 60 s. | A downlink request for a device near an online gateway waited for the next sighting, up to 900 s. |
 | CR-33 | 3.3, 8.4 | A device SHOULD queue a control request when an application uplink waits for an index. | A device that deleted 56 uplinks before their responses arrived sent nothing for up to 7 days. |
 | CR-01 | 5.4, 6.4 | Step 3 records the request and stores the response in one atomic write. The response leaves the receiver only after the write succeeded. An application that does not declare its effects as part of the write gets the request after the record, as before. Status 1 also covers a failed write. The former text recorded the request first and stored the response later in all cases. | A server that stopped between the two writes lost the uplink for its application, and the device never got a response. |
 | CR-32 | 4.5, 5.1, 8.5, 8.8 | After a recovery, a 4.01 response ends an uplink under PREV. The conditions are in Section 8.5. A server sends no 4.01 response for an unknown context if it is not sure that its state is the present one. | The old uplinks filled the queue of the device after the first recovery. The device then sent no new uplink, and a second recovery 24 h later was necessary. In a simulation the devices returned after 48 h instead of 24 h. |

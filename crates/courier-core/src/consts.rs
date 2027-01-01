@@ -24,6 +24,7 @@ pub const EDHOC_EXPORTER_LABEL_TBD1: u32 = 32768;
 /// Well-known URI suffix. PLACEHOLDER: not registered (Section 10).
 pub const WELL_KNOWN_PATH_TBD: &str = "/.well-known/courier";
 pub const WELL_KNOWN_SYNC_PATH_TBD: &str = "/.well-known/courier/sync";
+pub const WELL_KNOWN_WAIT_PATH_TBD: &str = "/.well-known/courier/wait";
 pub const WELL_KNOWN_BLOB_PREFIX_TBD: &str = "/.well-known/courier/blob/";
 /// Uri-Path segments of the control resource inside OSCORE (Section 5.6).
 pub const CTL_URI_PATH: [&str; 2] = [".well-known", "courier"];
@@ -134,6 +135,22 @@ pub const TAGS_PER_DOWNLINK_MAX: usize = 98;
 pub const OFFLINE_COPIES_PER_MESSAGE: u32 = 8;
 pub const OFFLINE_COPIES_WINDOW: Duration = Duration::from_hours(6);
 pub const OFFLINE_COPIES_PER_PREFIX: u32 = 2;
+
+// Section 6.8
+/// The server ends a wait without a message after this time.
+pub const WAIT_TIME: Duration = Duration::from_secs(50);
+/// A gateway names an EID in a wait that it received at most this time ago, and connects to its
+/// device at once.
+pub const WAIT_HEARD: Duration = Duration::from_secs(60);
+/// Least time between the starts of two waits of one gateway to one server.
+pub const WAIT_SPACING: Duration = Duration::from_secs(2);
+/// Time after which a request that one wait got goes to all other waits.
+pub const WAIT_NEXT: Duration = Duration::from_secs(5);
+pub const WAIT_NEAR_MAX: usize = 1000;
+/// Messages that a gateway names as held, per EID.
+pub const WAIT_HELD_MAX: usize = 16;
+pub const WAIT_RETRY_FIRST: Duration = Duration::from_secs(10);
+pub const WAIT_RETRY_MAX: Duration = Duration::from_hours(1);
 
 // --- Section 7 ------------------------------------------------------------------------------
 
