@@ -335,11 +335,22 @@ fn life_cycle_through_the_c_interface() {
         recovery_after_401_h: 25,
         reserved: 0,
         control_interval_s: 0,
+        adv_interval_idle_us: 0,
     };
     // SAFETY: the pointer describes a live value.
     assert_eq!(unsafe { courier_rs_init(&config) }, E_INVALID);
+    for us in [99_999, 10_240_001] {
+        let config = RsConfig {
+            recovery_after_401_h: 4,
+            adv_interval_idle_us: us,
+            ..config
+        };
+        // SAFETY: the pointer describes a live value.
+        assert_eq!(unsafe { courier_rs_init(&config) }, E_INVALID, "{us} us");
+    }
     let config = RsConfig {
         recovery_after_401_h: 4,
+        adv_interval_idle_us: 417_500,
         ..config
     };
     // SAFETY (all blocks of this test): the pointers describe live local values of the stated

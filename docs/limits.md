@@ -66,8 +66,13 @@ per day and needs one connection per day.
 
 A connection lasts at most 30 seconds, or 120 seconds with a firmware transfer.
 
-The times are fixed in the software, and the library has no option for them. It also
-has no function that stops the advertisement between two measurements. The library
+The time without a waiting message is an option: `Config::adv_interval_idle_us` of
+`courier-device`, and `CONFIG_COURIER_ADV_INTERVAL_IDLE_US` of the Zephyr library. With
+a shorter time a gateway hears the device earlier, and a request arrives earlier. The
+radio then sends more often and needs more energy. A device with a waiting message
+never advertises more rarely than without one. The other times are fixed.
+
+The library has no function that stops the advertisement between two measurements. The library
 does not request parameters for the connection. The settings of Zephyr and of the
 gateway decide on them.
 

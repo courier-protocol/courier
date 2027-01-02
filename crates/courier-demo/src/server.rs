@@ -2,7 +2,9 @@
 
 use crate::files::ServerFiles;
 use crate::{Error, Log};
-use courier_core::coap::{BodyBuilder, CODE_CHANGED, CODE_CONTENT, CODE_POST, OPT_URI_PATH};
+use courier_core::coap::{
+    BodyBuilder, CF_CBOR, CODE_CHANGED, CODE_CONTENT, CODE_POST, OPT_CONTENT_FORMAT, OPT_URI_PATH,
+};
 use courier_core::Instant;
 use courier_net::server::Shared;
 use courier_server::fw::{self, FwAction, FwControl, FwOffer, Install};
@@ -87,7 +89,11 @@ impl Application for App {
                 "response {}.{:02} {}",
                 code >> 5,
                 code & 31,
-                text(body.payload())
+                if body.option_uint(OPT_CONTENT_FORMAT) == Some(CF_CBOR as u32) {
+                    format!("cbor:{}", hex::encode(body.payload()))
+                } else {
+                    text(body.payload())
+                }
             ),
             DownlinkResult::Abandoned => "abandoned".into(),
             DownlinkResult::ContextDeleted => "lost, because the keys changed".into(),
@@ -121,7 +127,8 @@ pub fn send(server: &Demo, device: &DeviceId, text: &str) -> Result<RequestHandl
     request(server, device, CODE_POST, "text", text)
 }
 
-/// Sends a request. `path` has segments with `/` between them.
+/// Sends a request. `path` has segments with `/` between them. `cbor:` and hexadecimal digits in
+/// place of the text send these bytes with the Content-Format of CBOR.
 pub fn request(
     server: &Demo,
     device: &DeviceId,
@@ -131,10 +138,14 @@ pub fn request(
 ) -> Result<RequestHandle, Error> {
     let mut body = vec![0; path.len() + text.len() + 64];
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let n = BodyBuilder::new(&mut body)
-        .path(&segments)
-        .payload(text.as_bytes())
-        .map_err(|_| "path or text too long")?;
+    let builder = BodyBuilder::new(&mut body).path(&segments);
+    let n = match text.strip_prefix("cbor:") {
+        Some(digits) => builder
+            .option_uint(OPT_CONTENT_FORMAT, CF_CBOR as u32)
+            .payload(&hex::decode(digits)?),
+        None => builder.payload(text.as_bytes()),
+    };
+    let n = n.map_err(|_| "path or text too long")?;
     server
         .with(|s, _, now| s.send_request(now, device, code, &body[..n], SendOptions::default()))
         .map_err(|e| format!("the server refused the request: {e:?}").into())

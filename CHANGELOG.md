@@ -16,6 +16,9 @@ Programs that use the crates need changes. These changes break the build:
 - `courier-gateway`: `NetRequest` has the new variant `Wait`, `Action` has the new variant
   `Cancel`, and `SavedName` has the new field `waits`. A program that leaves
   `Config::wait` at `false` never sees the new variants.
+- `courier-device`: `Config` has the new field `adv_interval_idle_us`. Programs that create a
+  `Config` need `..Config::default()`.
+- `courier-zephyr`: `RsConfig` has the field `adv_interval_idle_us`, and `ABI_VERSION` is 3.
 - `courier-server`: `Config` has the new field `wait`, and `Limits` has the new fields
   `waits_total` and `waits_per_prefix`. `Config::new` and `Limits::default` set them.
 
@@ -31,6 +34,10 @@ Added:
   service without an own `wait` refuses such requests.
 - Demo programs: server and gateway use the function. `courier-gateway --no-wait` switches
   it off.
+- Device: the advertising interval without a waiting uplink is a setting,
+  `Config::adv_interval_idle_us`, 100 ms to 10.24 s. The default is 1285 ms, as before. A
+  device with a waiting uplink never uses a longer interval than this one.
+- `courier-server`, the demo: `/put PATH cbor:HEX` and `/post PATH cbor:HEX` send CBOR.
 
 ## 0.2.0
 

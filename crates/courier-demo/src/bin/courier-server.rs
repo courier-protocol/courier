@@ -1,7 +1,8 @@
 //! Demo server with HTTPS. It shows the uplinks. The standard input takes commands:
 //!
 //! - `/device LINE` adds the device with this registration line. The next commands go to it.
-//! - `/get PATH`, `/put PATH TEXT`, `/post PATH TEXT` send a request.
+//! - `/get PATH`, `/put PATH TEXT`, `/post PATH TEXT` send a request. `cbor:A0` in place of
+//!   TEXT sends these bytes as CBOR.
 //! - `/offer DIR [wait]` offers a firmware update from `courier-suit-tool release`.
 //! - `/activate SEQUENCE`, `/cancel SEQUENCE` control the update.
 //! - `/status` shows whether the server has keys for the device.

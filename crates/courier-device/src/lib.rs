@@ -68,6 +68,11 @@ pub struct Config {
     /// should not be below the time in which the device expects a verified response, or else each
     /// 4.01 starts a recovery (Section 8.8).
     pub recovery_after_401: Duration,
+    /// Advertising interval in microseconds while no uplink is QUEUED (Section 4.1: 1285 ms is
+    /// recommended, 10.24 s is the limit). A gateway that hears the device more often delivers a
+    /// downlink earlier, and the radio uses more energy. The device advertises at least this often
+    /// while an uplink is QUEUED.
+    pub adv_interval_idle_us: u32,
 }
 
 impl Default for Config {
@@ -77,6 +82,7 @@ impl Default for Config {
             blob: false,
             control_interval: courier_core::consts::CONTROL_IDLE_INTERVAL,
             recovery_after_401: courier_core::consts::RECOVERY_AFTER_401,
+            adv_interval_idle_us: courier_core::consts::ADV_INTERVAL_IDLE_US,
         }
     }
 }

@@ -98,6 +98,30 @@ fn interval_table() {
     assert_eq!(w.interval(), 417_500);
 }
 
+/// A shorter interval without an uplink also counts while an uplink waits: a gateway does not hear a
+/// device with a message more rarely than one without.
+#[test]
+fn idle_interval_of_the_configuration() {
+    for (configured, idle, slow) in [
+        (417_500, 417_500, 417_500),
+        (5_000_000, 5_000_000, 1_022_500),
+        (1, 100_000, 100_000),
+        (u32::MAX, 10_240_000, 1_022_500),
+    ] {
+        let mut s = server("iot.example.com");
+        let mut w = World::active(&mut s);
+        w.config.adv_interval_idle_us = configured;
+        w.reboot();
+        w.advance(ms(1));
+        w.online(&mut [&mut s]);
+        assert_eq!(w.interval(), idle, "{configured} without an uplink");
+        w.send(B0, b"1");
+        assert_eq!(w.interval(), 152_500.min(idle), "{configured}");
+        w.advance(ms(600_000));
+        assert_eq!(w.interval(), slow, "{configured} after 10 minutes");
+    }
+}
+
 #[test]
 fn eid_and_address_change_together() {
     let (mut w, s) = active();

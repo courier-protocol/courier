@@ -19,7 +19,7 @@ macro_rules! layout {
     };
 }
 
-layout!(RsConfig, 8, profile: 0, blob: 1, control_interval_s: 4);
+layout!(RsConfig, 12, profile: 0, blob: 1, control_interval_s: 4, adv_interval_idle_us: 8);
 layout!(RsStatus, 12, state: 0, has_identity: 1, bindings: 2, active: 3, connection_budget: 4,
     eid_counter: 8);
 layout!(AdvSet, 40, data: 0, len: 31, connectable: 32, interval_us: 36);
