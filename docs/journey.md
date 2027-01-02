@@ -130,7 +130,11 @@ connection the same gateway waits for 60 seconds before it connects to the
 device again, because each connection costs energy. An exception is a new
 request that the gateway received from the server in this time.
 
-A request of the server also waits for the next report of a gateway. The server
+A request of the server reaches a device in some seconds if a gateway near it waits
+for such requests. The gateway then holds a connection to the server open, and the
+server answers as soon as it has a request. Server and gateway must both support this.
+
+Otherwise a request of the server waits for the next report of a gateway. The server
 decides how often a gateway reports the same identifier. The library has a
 default of 15 minutes, and the test server uses 60 seconds.
 

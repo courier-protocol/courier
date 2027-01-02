@@ -17,7 +17,9 @@ use courier_core::frame::{
     BLOB_STATE_UNITS_FOLLOW, NACK_BUSY, NACK_NOT_SERVED,
 };
 use courier_core::ids::{msg_id, Eid};
-use courier_core::sync::{Location, Sighting, SyncRequest, SyncResponse, UpStatus};
+use courier_core::sync::{
+    Location, Near, Sighting, SyncRequest, SyncResponse, UpStatus, WaitRequest,
+};
 use courier_core::time::{earliest, Duration, Instant};
 use rand_core::RngCore;
 use std::collections::BTreeMap;
@@ -38,6 +40,10 @@ pub(crate) const PASSED_NAMES_MAX: usize = 1024;
 const SYNCS_PER_SERVER: usize = 4;
 /// A request without a result from the transport ends after this time.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Time for the connection to the server and the answer, in addition to [`WAIT_TIME`].
+const WAIT_MARGIN: Duration = Duration::from_secs(20);
+/// Open wait requests to all servers. Each one is a connection.
+pub(crate) const WAITS_MAX: usize = 64;
 /// A connection attempt without a result from the driver ends after this time.
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Pause after a failed connection attempt to the same address.
@@ -47,6 +53,9 @@ const HOUSEKEEPING: Duration = Duration::from_secs(60);
 const BODY_FIXED: usize = 64;
 const BODY_PER_UPLINK: usize = 32;
 const BODY_PER_SIGHTING: usize = 48;
+/// The same for an EID and a held message in a wait request.
+const BODY_PER_NEAR: usize = 16;
+const BODY_PER_HELD: usize = 9;
 
 /// A position with the time of its measurement in milliseconds. The time can be before the origin
 /// of the clock.
@@ -93,6 +102,8 @@ struct Heard {
     profile: Profile,
     hint: [u8; 4],
     last_seen: Instant,
+    /// The last advertisement, if it was connectable.
+    reach: Option<(BleAddr, AdvPayload)>,
     rssi: Option<i16>,
     /// The latest reception with a position. A later reception without one does not change it.
     attached: Option<Attached>,
@@ -150,6 +161,9 @@ enum Kind {
         located: Vec<Eid>,
         budget: usize,
     },
+    Wait {
+        budget: usize,
+    },
     Blob {
         id: [u8; 16],
         part: Part,
@@ -188,6 +202,10 @@ pub struct Gateway<R: RngCore> {
     new_domains: HourWindow<String>,
     requests: BTreeMap<RequestId, Request>,
     next_request: u64,
+    /// Wait requests that the transport has to end.
+    cancelled: Vec<RequestId>,
+    /// New downlinks. The gateway connects at once if it heard their device just now.
+    arrived: Vec<(ServerName, MsgId)>,
     pub(crate) blobs: Blobs,
     housekeeping_at: Instant,
     tap: Option<Box<dyn Tap>>,
@@ -217,6 +235,8 @@ impl<R: RngCore> Gateway<R> {
             new_domains: HourWindow::new(),
             requests: BTreeMap::new(),
             next_request: 0,
+            cancelled: Vec::new(),
+            arrived: Vec::new(),
             blobs: Blobs::default(),
             housekeeping_at: Instant::ZERO,
             tap: None,
@@ -286,7 +306,11 @@ impl<R: RngCore> Gateway<R> {
             Event::Disconnected { conn } => self.end_session(conn, now),
             Event::Online(online) => {
                 if online && !self.online {
-                    self.servers.values_mut().for_each(Server::came_online);
+                    self.servers.values_mut().for_each(|s| s.came_online(now));
+                }
+                if !online {
+                    let names: Vec<ServerName> = self.servers.keys().cloned().collect();
+                    names.iter().for_each(|n| self.cancel_wait(n));
                 }
                 self.online = online;
             }
@@ -320,6 +344,7 @@ impl<R: RngCore> Gateway<R> {
                 add(self.next_sync(name, s, now));
             }
             add(self.next_check(now));
+            add(self.next_wait(now));
         }
         t
     }
@@ -342,6 +367,7 @@ impl<R: RngCore> Gateway<R> {
                     Some(SavedName {
                         name: n.clone(),
                         blobs: s.blobs,
+                        waits: s.waits,
                         valid_for: s.passed_until?.since(now),
                     })
                 })
@@ -392,6 +418,8 @@ impl<R: RngCore> Gateway<R> {
             let mut s = Server::new(hint, now);
             s.passed_until = Some(now.plus(valid));
             s.blobs = n.blobs;
+            s.waits = n.waits;
+            s.wait.due = true;
             s.ever_passed = true;
             self.servers.insert(n.name.clone(), s);
             self.limit_passed_names(&n.name);
@@ -464,27 +492,44 @@ impl<R: RngCore> Gateway<R> {
             return;
         }
         self.hear(p.eid, profile, p.hint, rssi, now);
+        if let Some(h) = self.heard.get_mut(&p.eid) {
+            h.reach = connectable.then_some((addr, p));
+        }
         let collect = self.config.collect_sightings.min(SYNC_SIGHTING_COLLECT);
         for s in self.servers.values_mut() {
             if s.ever_passed && !s.failed(now) && p.hint_matches(profile, &s.hint) {
                 s.sight(p.eid, now, collect);
             }
         }
-        if connectable && self.wants_connection(addr, profile, &p, now) {
-            let deadline = now.plus(CONNECT_TIMEOUT);
-            self.connecting.insert(
-                addr,
-                Attempt {
-                    wake: false,
-                    rssi,
-                    profile,
-                    hint: p.hint,
-                    eid: p.eid,
-                    deadline,
-                },
-            );
-            out.push(Action::Connect { addr });
+        if connectable {
+            self.connect(addr, profile, &p, now, out);
         }
+    }
+
+    /// Connects to the sender of an advertisement if the rules of Section 4.6 permit it.
+    fn connect(
+        &mut self,
+        addr: BleAddr,
+        profile: Profile,
+        p: &AdvPayload,
+        now: Instant,
+        out: &mut Vec<Action>,
+    ) {
+        if !self.wants_connection(addr, profile, p, now) {
+            return;
+        }
+        self.connecting.insert(
+            addr,
+            Attempt {
+                wake: false,
+                rssi: self.heard.get(&p.eid).and_then(|h| h.rssi),
+                profile,
+                hint: p.hint,
+                eid: p.eid,
+                deadline: now.plus(CONNECT_TIMEOUT),
+            },
+        );
+        out.push(Action::Connect { addr });
     }
 
     /// The rules of Section 4.6 for a wake advertisement. It names neither the server nor the
@@ -520,6 +565,7 @@ impl<R: RngCore> Gateway<R> {
             profile,
             hint,
             last_seen: now,
+            reach: None,
             rssi,
             attached: None,
             ask_until: None,
@@ -529,6 +575,12 @@ impl<R: RngCore> Gateway<R> {
         h.last_seen = now;
         h.rssi = rssi;
         h.attach(position);
+        if self.config.wait {
+            for s in self.servers.values_mut() {
+                let fits = hint[..profile.hint_len()] == s.hint[..profile.hint_len()];
+                s.wait.due |= fits && !s.wait.eids.contains(&eid);
+            }
+        }
         self.owe_location(&eid, now, SYNC_SIGHTING_COLLECT);
     }
 
@@ -1121,6 +1173,7 @@ impl<R: RngCore> Gateway<R> {
                     .min_by_key(|(_, s)| s.last_used)
                     .map(|(n, s)| (n.clone(), s.hint, s.last_used));
                 let Some((n, h, used)) = old else { break };
+                self.cancel_wait(&n);
                 self.servers.remove(&n);
                 if self.cache.uplinks_of(&n).next().is_some() {
                     // The stored uplinks need a new check, as for a new name.
@@ -1135,7 +1188,8 @@ impl<R: RngCore> Gateway<R> {
             && s.checking.is_none()
             && (s.learned
                 || self.cache.uplinks_of(name).next().is_some()
-                || (s.ever_passed && s.sightings.values().any(|x| x.pending.is_some())))
+                || (s.ever_passed && s.sightings.values().any(|x| x.pending.is_some()))
+                || (s.ever_passed && self.config.wait && s.waits && s.wait.due))
     }
 
     fn domain(&self, name: &ServerName) -> Option<String> {
@@ -1229,12 +1283,15 @@ impl<R: RngCore> Gateway<R> {
         s.checking = None;
         match result {
             Ok(NetResponse::Consent(c)) if c.accepts(name) => {
-                s.check_passed(now, c.validity_secs(), c.blobs);
+                s.check_passed(now, c.validity_secs(), c.blobs, c.wait);
                 let collect = self.config.collect_sightings.min(SYNC_SIGHTING_COLLECT);
                 for (eid, h) in &self.heard {
                     if hint_fits(h.profile, &h.hint, name) {
                         s.sight(*eid, now, collect);
                     }
+                }
+                if !c.wait {
+                    self.cancel_wait(name);
                 }
                 self.limit_passed_names(name);
             }
@@ -1245,6 +1302,7 @@ impl<R: RngCore> Gateway<R> {
             Err(_) if !online => s.check_offline(now),
             _ => {
                 s.check_failed(now);
+                self.cancel_wait(name);
                 if new {
                     self.new_failed.record(now, ());
                 }
@@ -1484,6 +1542,7 @@ impl<R: RngCore> Gateway<R> {
         match r.kind {
             Kind::Blob { id, part } => self.on_blob((r.name, id), part, result, now),
             Kind::Consent { new } => self.on_consent(&r.name, new, result, now),
+            Kind::Wait { budget } => self.on_wait(&r.name, budget, result, now),
             Kind::Sync {
                 uplinks,
                 sightings,
@@ -1622,8 +1681,19 @@ impl<R: RngCore> Gateway<R> {
                 self.blobs.fetch_in_background((name.clone(), h.blob_id));
             }
         }
-        let mut room = budget;
-        for d in resp.downlinks {
+        self.store_downlinks(name, budget, resp.downlinks, now);
+    }
+
+    /// Stores the downlinks of a response. Returns the number that the gateway now holds.
+    fn store_downlinks(
+        &mut self,
+        name: &ServerName,
+        budget: usize,
+        downlinks: Vec<courier_core::sync::Downlink>,
+        now: Instant,
+    ) -> usize {
+        let (mut room, mut held) = (budget, 0);
+        for d in downlinks {
             // The transport can deliver values that the CBOR decoder would refuse.
             if !valid_len(&d.msg) || d.tags.is_empty() || d.tags.len() > TAGS_PER_DOWNLINK_MAX {
                 continue;
@@ -1647,11 +1717,205 @@ impl<R: RngCore> Gateway<R> {
                 deliveries: BTreeMap::new(),
             };
             let servers = &self.servers;
-            self.cache
+            let stored = self
+                .cache
                 .insert_downlink(name, id, item, |n| passed(servers, n, now));
+            if stored && ttl > Duration::ZERO {
+                held += 1;
+                if self.config.wait {
+                    self.arrived.push((name.clone(), id));
+                }
+            }
         }
         for s in self.sessions.values_mut() {
             s.dirty |= s.entries.iter().any(|e| e.name == *name);
+        }
+        held
+    }
+
+    // --- Wait (Section 6.8) -------------------------------------------------------------------
+
+    /// Ends the open wait request to a server. Its result has no effect.
+    fn cancel_wait(&mut self, name: &ServerName) {
+        if let Some(s) = self.servers.get_mut(name) {
+            if let Some(id) = s.wait.open {
+                s.wait.ended();
+                self.requests.remove(&id);
+                self.cancelled.push(id);
+            }
+        }
+    }
+
+    /// Time of the next start. `None` if nothing is due, or if an event has to come first.
+    fn next_wait(&self, now: Instant) -> Option<Instant> {
+        self.servers
+            .values()
+            .filter(|s| self.config.wait && s.waits && s.wait.due && s.passed(now))
+            .filter_map(|s| s.wait.not_before)
+            .filter(|t| !now.reached(*t))
+            .min()
+    }
+
+    fn run_waits(&mut self, now: Instant, out: &mut Vec<Action>) {
+        let mut starts = Vec::new();
+        if self.config.wait && self.online {
+            let due: Vec<ServerName> = self
+                .servers
+                .iter()
+                .filter(|(_, s)| s.waits && s.wait.due && s.passed(now))
+                .filter(|(_, s)| s.wait.not_before.is_none_or(|t| now.reached(t)))
+                .map(|(n, _)| n.clone())
+                .collect();
+            for name in due {
+                self.start_wait(&name, now, &mut starts);
+            }
+        }
+        // The old request first: a server never sees two of one gateway.
+        out.extend(self.cancelled.drain(..).map(|id| Action::Cancel { id }));
+        out.append(&mut starts);
+    }
+
+    fn start_wait(&mut self, name: &ServerName, now: Instant, out: &mut Vec<Action>) {
+        let mut eids: Vec<(Instant, Eid)> = self
+            .heard
+            .iter()
+            .filter(|(_, h)| now.since(h.last_seen) < WAIT_HEARD)
+            .filter(|(_, h)| hint_fits(h.profile, &h.hint, name))
+            .map(|(e, h)| (h.last_seen, *e))
+            .collect();
+        eids.sort_by(|a, b| b.cmp(a));
+        eids.truncate(WAIT_NEAR_MAX);
+        self.cancel_wait(name);
+        let open = self
+            .requests
+            .values()
+            .filter(|r| matches!(r.kind, Kind::Wait { .. }))
+            .count();
+        let Some(s) = self.servers.get_mut(name) else {
+            return;
+        };
+        if eids.is_empty() {
+            // The next advertisement of a device makes a request due again.
+            s.wait.due = false;
+            return;
+        }
+        if open >= WAITS_MAX {
+            return;
+        }
+
+        // Key 5 marks a response. The server gives it only to a sync.
+        let mut held: Vec<(u64, MsgId, &[[u8; 8]])> = self
+            .cache
+            .downlinks_of(name)
+            .filter(|(_, d)| d.response_to.is_empty())
+            .map(|(id, d)| (d.seq, *id, &d.tags[..]))
+            .collect();
+        held.sort_by_key(|h| core::cmp::Reverse(h.0));
+        let mut room = SYNC_BODY_MIN_ACCEPTED - BODY_FIXED;
+        let mut near = Vec::new();
+        for (_, eid) in eids {
+            let tags = if held.is_empty() {
+                [[0; 8]; 2]
+            } else {
+                self.tags_of(&eid)
+            };
+            let of_eid = held
+                .iter()
+                .filter(|(_, _, t)| t.iter().any(|t| tags.contains(t)))
+                .map(|(_, id, _)| *id)
+                .take(WAIT_HELD_MAX);
+            let n = Near {
+                eid,
+                held: of_eid.collect(),
+            };
+            let size = BODY_PER_NEAR + BODY_PER_HELD * n.held.len();
+            let Some(left) = room.checked_sub(size) else {
+                break;
+            };
+            room = left;
+            near.push(n);
+        }
+        let budget = (SYNC_DOWNLINK_BUDGET_DEFAULT as usize).min(self.cache.name_share());
+        let set = near.iter().map(|n| n.eid).collect();
+        let body = WaitRequest {
+            near,
+            downlink_budget: (budget < SYNC_DOWNLINK_BUDGET_DEFAULT as usize)
+                .then_some(budget as u32),
+        };
+        let id = self.new_request(name.clone(), Kind::Wait { budget }, now);
+        if let Some(r) = self.requests.get_mut(&id) {
+            r.deadline = now.plus(WAIT_TIME).plus(WAIT_MARGIN);
+        }
+        if let Some(s) = self.servers.get_mut(name) {
+            s.last_used = now;
+            s.wait.open = Some(id);
+            s.wait.eids = set;
+            s.wait.due = false;
+            s.wait.not_before = Some(now.plus(WAIT_SPACING));
+        }
+        out.push(Action::Net {
+            id,
+            request: NetRequest::Wait {
+                name: name.clone(),
+                body,
+            },
+        });
+    }
+
+    fn on_wait(&mut self, name: &ServerName, budget: usize, result: NetResult, now: Instant) {
+        let random = self.rng.next_u32();
+        if let Some(s) = self.servers.get_mut(name) {
+            s.wait.ended();
+        }
+        let error = match result {
+            Ok(NetResponse::Sync(r)) => {
+                let empty = r.downlinks.is_empty();
+                // An answer that the gateway cannot store would come again at once.
+                let held = self.store_downlinks(name, budget, r.downlinks, now);
+                (!empty && held == 0).then_some(NetError::Failed)
+            }
+            Ok(_) => Some(NetError::Failed),
+            Err(e) => Some(e),
+        };
+        if let Some(s) = self.servers.get_mut(name) {
+            match error {
+                None => (s.wait.failures, s.wait.overloaded) = (0, false),
+                Some(e) => s.wait.failed(now, &e, random),
+            }
+        }
+    }
+
+    /// Connects for new downlinks to devices that the gateway heard in the last 60 s, without a
+    /// further advertisement (Section 4.6).
+    fn connect_for_arrived(&mut self, now: Instant, out: &mut Vec<Action>) {
+        if self.arrived.is_empty() {
+            return;
+        }
+        let arrived = std::mem::take(&mut self.arrived);
+        let near: Vec<(Instant, Eid, [[u8; 8]; 2])> = self
+            .heard
+            .iter()
+            .filter(|(_, h)| h.reach.is_some() && now.since(h.last_seen) < WAIT_HEARD)
+            .map(|(e, h)| (h.last_seen, *e, self.tags_of(e)))
+            .collect();
+        for (name, id) in arrived {
+            let Some((_, d)) = self.cache.downlinks_of(&name).find(|(i, _)| **i == id) else {
+                continue;
+            };
+            // A device that changed its address answers only at the last one.
+            let last = near
+                .iter()
+                .filter(|(_, e, tags)| d.wakes(e) && d.tags.iter().any(|t| tags.contains(t)))
+                .max_by_key(|(t, ..)| *t);
+            let Some((profile, (addr, p))) = last
+                .and_then(|(_, e, _)| self.heard.get(e).map(|h| (h.profile, h.reach)))
+                .and_then(|(profile, reach)| Some((profile, reach?)))
+            else {
+                continue;
+            };
+            if hint_fits(profile, &p.hint, &name) {
+                self.connect(addr, profile, &p, now, out);
+            }
         }
     }
 
@@ -1718,11 +1982,16 @@ impl<R: RngCore> Gateway<R> {
             .map(|(id, _)| *id)
             .collect();
         for id in late {
+            if let Some(Kind::Wait { .. }) = self.requests.get(&id).map(|r| &r.kind) {
+                self.cancelled.push(id);
+            }
             self.on_net(id, Err(NetError::Failed), now);
         }
         self.run_follow_ups(now, out);
         self.run_checks(now, out);
         self.run_syncs(now, out);
+        self.run_waits(now, out);
+        self.connect_for_arrived(now, out);
         let conns: Vec<ConnId> = self.sessions.keys().copied().collect();
         for conn in conns {
             self.deliver(conn, now, out);
@@ -2078,7 +2347,17 @@ impl<R: RngCore> Gateway<R> {
                 })
                 .count();
             assert_eq!(running, s.in_flight);
+            if let Some(id) = s.wait.open {
+                let r = &self.requests[&id];
+                assert!(matches!(r.kind, Kind::Wait { .. }) && self.online && s.waits);
+                assert!(!s.wait.eids.is_empty());
+            }
         }
+        let open = |r: &&Request| matches!(r.kind, Kind::Wait { .. });
+        let waits = self.requests.values().filter(open).count();
+        let of_servers = self.servers.values().filter(|s| s.wait.open.is_some());
+        assert_eq!(waits, of_servers.count());
+        assert!(waits <= WAITS_MAX && self.cancelled.is_empty() && self.arrived.is_empty());
         if let Some(t) = self.next_deadline() {
             assert!(t > self.now, "deadline {t:?} is not after {:?}", self.now);
         }

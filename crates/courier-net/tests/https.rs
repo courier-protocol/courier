@@ -314,6 +314,7 @@ async fn redirects_and_wrong_bodies() {
         name: name(),
         validity: None,
         blobs: false,
+        wait: false,
     };
     let consent = consent.encode().unwrap();
     let huge = vec![0u8; courier_net::SYNC_RESPONSE_MAX + 1];

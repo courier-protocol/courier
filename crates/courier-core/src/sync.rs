@@ -1,4 +1,4 @@
-//! Messages of the gateway and server interface (Sections 6.1 to 6.4). Needs `alloc`.
+//! Messages of the gateway and server interface (Sections 6.1 to 6.4 and 6.8). Needs `alloc`.
 //!
 //! These types describe the body of the current transport (HTTPS). The transport itself is
 //! behind `courier_gateway::Transport`, so another transport can carry the same types.
@@ -10,7 +10,7 @@ use crate::cbor::{
 use crate::consts::{
     CARRY_TIME_MAX_S, CONSENT_VALIDITY_DEFAULT_S, CONSENT_VALIDITY_MAX_S, CONSENT_VALIDITY_MIN_S,
     DOWNLINK_TTL_MAX_S, MSG_MAX, MSG_MIN, SIGHTING_INTERVAL_DEFAULT_S,
-    SYNC_DOWNLINK_BUDGET_DEFAULT, TAGS_PER_DOWNLINK_MAX,
+    SYNC_DOWNLINK_BUDGET_DEFAULT, TAGS_PER_DOWNLINK_MAX, WAIT_HELD_MAX, WAIT_NEAR_MAX,
 };
 use crate::ids::Eid;
 use alloc::vec::Vec;
@@ -26,6 +26,8 @@ pub struct Consent {
     /// Validity in seconds. `None` means 86400.
     pub validity: Option<u32>,
     pub blobs: bool,
+    /// The server offers the wait resource (Section 6.8).
+    pub wait: bool,
 }
 
 impl Consent {
@@ -36,7 +38,7 @@ impl Consent {
             return Err(CborError::Range);
         }
         let mut e = Encoder::new(Vec::new());
-        e.map(2 + self.validity.is_some() as u64 + self.blobs as u64)?;
+        e.map(2 + self.validity.is_some() as u64 + self.blobs as u64 + self.wait as u64)?;
         e.u8(0)?.array(self.versions.len() as u64)?;
         for v in &self.versions {
             e.u64(*v)?;
@@ -48,12 +50,16 @@ impl Consent {
         if self.blobs {
             e.u8(3)?.bool(true)?;
         }
+        if self.wait {
+            e.u8(4)?.bool(true)?;
+        }
         Ok(e.into_writer())
     }
 
     pub fn decode(b: &[u8]) -> Result<Consent, CborError> {
         let mut d = Decoder::new(b);
-        let (mut versions, mut name, mut validity, mut blobs) = (None, None, None, false);
+        let (mut versions, mut name, mut validity) = (None, None, None);
+        let (mut blobs, mut wait) = (false, false);
         read_map(&mut d, |key, d| {
             match key {
                 0 => {
@@ -76,6 +82,7 @@ impl Consent {
                     validity = Some(v);
                 }
                 3 => blobs = read_true(d)?,
+                4 => wait = read_true(d)?,
                 _ => return Ok(false),
             }
             Ok(true)
@@ -86,6 +93,7 @@ impl Consent {
             name: name.ok_or(CborError::Missing)?,
             validity,
             blobs,
+            wait,
         })
     }
 
@@ -342,6 +350,113 @@ impl SyncRequest {
     }
 }
 
+/// One device near a gateway that waits (Section 6.8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Near {
+    pub eid: Eid,
+    /// `msg-id` of the downlink requests that the gateway holds for this EID, at most 16.
+    pub held: Vec<[u8; 8]>,
+}
+
+/// Body of `POST /.well-known/courier/wait` (Section 6.8). The answer is a [`SyncResponse`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WaitRequest {
+    /// 1 to 1000 entries.
+    pub near: Vec<Near>,
+    /// As in [`SyncRequest`].
+    pub downlink_budget: Option<u32>,
+}
+
+impl WaitRequest {
+    pub fn encode(&self) -> Result<Vec<u8>, CborError> {
+        if self.near.is_empty()
+            || self.near.len() > WAIT_NEAR_MAX
+            || self.near.iter().any(|n| n.held.len() > WAIT_HELD_MAX)
+        {
+            return Err(CborError::Range);
+        }
+        let mut e = Encoder::new(Vec::new());
+        e.map(2 + self.downlink_budget.is_some() as u64)?;
+        e.u8(0)?.u8(crate::VERSION)?;
+        e.u8(1)?.array(self.near.len() as u64)?;
+        for n in &self.near {
+            e.map(1 + !n.held.is_empty() as u64)?;
+            e.u8(1)?.bytes(n.eid.as_slice())?;
+            if !n.held.is_empty() {
+                e.u8(2)?.array(n.held.len() as u64)?;
+                for id in &n.held {
+                    e.bytes(id)?;
+                }
+            }
+        }
+        if let Some(b) = self.downlink_budget {
+            e.u8(3)?.u32(b)?;
+        }
+        Ok(e.into_writer())
+    }
+
+    /// Decodes a request body on the server. Every error maps to HTTP 400.
+    pub fn decode(b: &[u8]) -> Result<WaitRequest, CborError> {
+        let mut d = Decoder::new(b);
+        let (mut version, mut near, mut downlink_budget) = (None, None, None);
+        read_map(&mut d, |key, d| {
+            match key {
+                0 => version = Some(d.u64()?),
+                1 => {
+                    let n = read_array_len(d)?;
+                    if n == 0 || n > WAIT_NEAR_MAX as u64 {
+                        return Err(CborError::Range);
+                    }
+                    let mut v = Vec::new();
+                    for _ in 0..n {
+                        v.push(Self::read_near(d)?);
+                    }
+                    near = Some(v);
+                }
+                3 => downlink_budget = Some(read_u32(d)?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })?;
+        finish(&d)?;
+        if version.ok_or(CborError::Missing)? != crate::VERSION as u64 {
+            return Err(CborError::Version);
+        }
+        Ok(WaitRequest {
+            near: near.ok_or(CborError::Missing)?,
+            downlink_budget,
+        })
+    }
+
+    fn read_near(d: &mut Decoder<'_>) -> Result<Near, CborError> {
+        let (mut eid, mut held) = (None, Vec::new());
+        read_map(d, |key, d| {
+            match key {
+                1 => eid = Some(read_eid(d)?),
+                2 => {
+                    let n = read_array_len(d)?;
+                    if n == 0 || n > WAIT_HELD_MAX as u64 {
+                        return Err(CborError::Range);
+                    }
+                    for _ in 0..n {
+                        held.push(read_fixed::<8>(d)?);
+                    }
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })?;
+        Ok(Near {
+            eid: eid.ok_or(CborError::Missing)?,
+            held,
+        })
+    }
+
+    pub fn downlink_budget(&self) -> u32 {
+        self.downlink_budget.unwrap_or(SYNC_DOWNLINK_BUDGET_DEFAULT)
+    }
+}
+
 /// Status of an uplink in a sync response (Section 6.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpStatus {
@@ -549,9 +664,17 @@ mod tests {
             name: name(),
             validity: Some(86400),
             blobs: true,
+            wait: false,
         };
         let b = c.encode().unwrap();
         assert_eq!(b.len(), 29);
+        let wait = Consent {
+            wait: true,
+            ..c.clone()
+        };
+        let w = wait.encode().unwrap();
+        assert_eq!(w.len(), 31);
+        assert_eq!(Consent::decode(&w).unwrap(), wait);
         let d = Consent::decode(&b).unwrap();
         assert_eq!(d, c);
         assert!(d.accepts(&name()));
@@ -645,6 +768,81 @@ mod tests {
             let b = r.encode().unwrap();
             assert_eq!(SyncRequest::decode(&b).unwrap(), r);
         }
+    }
+
+    // Appendix B, "GATT and gateway interface".
+    #[test]
+    fn appendix_b_wait_request() {
+        let near = |held| Near {
+            eid: Eid::full([1; 8]),
+            held,
+        };
+        let request = |near| WaitRequest {
+            near,
+            downlink_budget: None,
+        };
+        let one = request(vec![near(vec![])]);
+        assert_eq!(one.encode().unwrap().len(), 16);
+        let held = request(vec![near(vec![[2; 8]])]);
+        assert_eq!(held.encode().unwrap().len(), 27);
+        let largest = WaitRequest {
+            near: vec![near(vec![]); 1000],
+            downlink_budget: Some(4096),
+        };
+        for r in [one, held, largest] {
+            let b = r.encode().unwrap();
+            assert_eq!(WaitRequest::decode(&b).unwrap(), r);
+            if b.len() < 100 {
+                for cut in 0..b.len() {
+                    assert!(WaitRequest::decode(&b[..cut]).is_err());
+                }
+            }
+        }
+        assert!(request(vec![]).encode().is_err());
+        assert!(request(vec![near(vec![]); 1001]).encode().is_err());
+        assert!(request(vec![near(vec![[0; 8]; 17])]).encode().is_err());
+    }
+
+    #[test]
+    fn wait_request_rejects() {
+        let eid = [0x48, 1, 1, 1, 1, 1, 1, 1, 1];
+        let body = |version: u8, head: &[u8], tail: &[u8]| {
+            let mut b = vec![0xa2, 0x00, version, 0x01];
+            b.extend_from_slice(head);
+            b.extend_from_slice(tail);
+            b
+        };
+        let one = [&[0xa1, 0x01][..], &eid].concat();
+        assert!(WaitRequest::decode(&body(1, &[0x81], &one)).is_ok());
+        let of = |b: &[u8]| WaitRequest::decode(b).unwrap_err();
+        assert_eq!(of(&body(2, &[0x81], &one)), CborError::Version);
+        assert_eq!(of(&body(1, &[0x80], &[])), CborError::Range);
+        assert_eq!(of(&[0xa1, 0x00, 0x01]), CborError::Missing);
+        // 1001 entries, and a length that the body cannot hold.
+        let many = body(1, &[0x99, 0x03, 0xe9], &one.repeat(1001));
+        assert_eq!(of(&many), CborError::Range);
+        assert_eq!(
+            of(&body(1, &[0x9a, 0xff, 0xff, 0xff, 0xff], &[])),
+            CborError::Range
+        );
+        // No identifier and 17 identifiers.
+        let mut none = [&[0xa2, 0x01][..], &eid, &[0x02, 0x80]].concat();
+        assert_eq!(of(&body(1, &[0x81], &none)), CborError::Range);
+        none.pop();
+        none.push(0x91);
+        none.extend([0x48, 0, 0, 0, 0, 0, 0, 0, 0].repeat(17));
+        assert_eq!(of(&body(1, &[0x81], &none)), CborError::Range);
+        // A sync request has other entries with the same first keys. Its age is no list.
+        let sync = SyncRequest {
+            sightings: vec![Sighting {
+                eid: Eid::full([1; 8]),
+                age: Some(3),
+                rssi: None,
+                location: None,
+            }],
+            ..Default::default()
+        };
+        assert!(WaitRequest::decode(&sync.encode().unwrap()).is_err());
     }
 
     #[test]

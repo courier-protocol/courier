@@ -102,7 +102,9 @@ pub type Demo = Shared<OsRng, MemoryStore, App>;
 pub fn create(files: &ServerFiles, log: Log) -> Result<(Arc<Demo>, DeviceId), Error> {
     let config = Config {
         blobs: true,
-        // A gateway learns about a waiting downlink with a sighting. The default of 900 s is
+        // A gateway that waits gets a downlink at once.
+        wait: true,
+        // Another gateway learns about it with a sighting. The default of 900 s is
         // for a server with many devices.
         sighting_interval_s: 60,
         ..Config::new(files.name.clone())

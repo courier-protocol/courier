@@ -2,8 +2,9 @@
 
 use courier_ble::BleEvent;
 use courier_gateway::{dispatch, Action, BleCentral, Event, Gateway, Instant, Transport};
-use courier_gateway::{NetResult, RequestId};
+use courier_gateway::{NetRequest, NetResult, RequestId};
 use rand_core::OsRng;
+use std::collections::HashSet;
 use tokio::sync::mpsc;
 
 /// Interval of the check for Internet access.
@@ -37,16 +38,22 @@ pub async fn run_with<B: BleCentral, T: Transport>(
     let mut actions = Vec::new();
     // A new machine is offline.
     let mut is_online = false;
-    // Requests without a result.
-    let mut requests = 0usize;
+    // Requests without a result. An open wait request sends nothing and does not count.
+    let mut requests = HashSet::new();
     let mut check = tokio::time::interval(ONLINE_CHECK);
     loop {
-        let new = actions.iter().filter(|a| matches!(a, Action::Net { .. }));
-        let new = new.count();
-        if requests == 0 && new > 0 {
+        let idle = requests.is_empty();
+        requests.extend(actions.iter().filter_map(|a| match a {
+            Action::Net {
+                request: NetRequest::Wait { .. },
+                ..
+            } => None,
+            Action::Net { id, .. } => Some(*id),
+            _ => None,
+        }));
+        if idle && !requests.is_empty() {
             ble.network_busy(true);
         }
-        requests += new;
         dispatch(&mut actions, &mut ble, &mut net);
         let deadline = gateway.next_deadline().map_or_else(
             || start + std::time::Duration::from_secs(u32::MAX.into()),
@@ -58,8 +65,7 @@ pub async fn run_with<B: BleCentral, T: Transport>(
                 None => return,
             },
             Some((id, result)) = results.recv() => {
-                requests = requests.saturating_sub(1);
-                if requests == 0 {
+                if requests.remove(&id) && requests.is_empty() {
                     ble.network_busy(false);
                 }
                 if let Err(e) = &result {

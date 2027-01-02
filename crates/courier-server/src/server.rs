@@ -34,6 +34,9 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[path = "wait.rs"]
+mod wait;
+pub use wait::{WaitId, WaitReply};
 
 /// Buffer for a message of 1152 bytes and the overhead of the OSCORE layer.
 const BUF: usize = c::MSG_MAX + 128;
@@ -268,6 +271,16 @@ struct Reply {
 }
 
 impl Reply {
+    fn new(budget: usize, max_size: usize) -> Reply {
+        Reply {
+            body: SyncResponse::default(),
+            budget,
+            room: budget,
+            size: 0,
+            max_size,
+        }
+    }
+
     fn push(&mut self, d: Downlink) -> bool {
         // Upper bounds of the encoding: 9 bytes per tag and 32 bytes for the other fields.
         let size = 32 + 9 * d.tags.len() + d.msg.len();
@@ -319,6 +332,7 @@ pub struct Server<R: RngCore + CryptoRng, S: Store = MemoryStore> {
     /// Requests whose context set was deleted, until the application knows.
     lost: Vec<RequestHandle>,
     rate: RateLimit,
+    waits: wait::Waits,
     #[cfg(feature = "blob")]
     pub(crate) blobs: BTreeMap<[u8; 16], crate::blob::Blob>,
     tap: Option<Box<dyn Tap>>,
@@ -358,6 +372,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             dirty: BTreeSet::new(),
             lost: Vec::new(),
             rate: RateLimit::default(),
+            waits: wait::Waits::default(),
             #[cfg(feature = "blob")]
             blobs: BTreeMap::new(),
             tap: None,
@@ -420,6 +435,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
             name: self.config.name.clone(),
             validity: Some(self.config.consent_validity_s),
             blobs: cfg!(feature = "blob") && self.config.blobs,
+            wait: self.config.wait,
         }
     }
 
@@ -722,6 +738,18 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         self.schedule_eids(key, evidence.map(|e| e.next_change(now)));
     }
 
+    /// Moves the EID windows to the present time.
+    fn refresh_eids(&mut self, now: Instant) {
+        while let Some((_, key)) = self
+            .eid_timers
+            .first()
+            .copied()
+            .filter(|(at, _)| now.reached(*at))
+        {
+            self.reindex_eids(now, key);
+        }
+    }
+
     fn reindex(&mut self, now: Instant, key: DevKey) {
         self.reindex_contexts(key);
         self.reindex_eids(now, key);
@@ -983,29 +1011,14 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         }
         self.busy = true;
         self.current = false;
-        while let Some((_, key)) = self
-            .eid_timers
-            .first()
-            .copied()
-            .filter(|(at, _)| now.reached(*at))
-        {
-            self.reindex_eids(now, key);
-        }
+        self.refresh_eids(now);
 
         let prefix = SourcePrefix::from(source);
         let budget = request
             .downlink_budget()
             .min(self.config.limits.downlink_bytes) as usize;
-        let mut reply = Reply {
-            body: SyncResponse {
-                sighting_interval: Some(self.config.sighting_interval_s),
-                ..Default::default()
-            },
-            budget,
-            room: budget,
-            size: 0,
-            max_size: self.config.limits.response_bytes,
-        };
+        let mut reply = Reply::new(budget, self.config.limits.response_bytes);
+        reply.body.sighting_interval = Some(self.config.sighting_interval_s);
         let mut handshakes = self.config.limits.handshakes_per_sync;
         for u in &request.uplinks {
             let id = msg_id(&u.msg);
@@ -2106,6 +2119,7 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         self.handles.insert(q.handle, (key, slot));
         self.tokens.insert(q.token, (key, slot));
         dev.requests.insert(slot, q);
+        self.waits.released(key, slot);
         // No sync response leaves the server before the backlog is written.
         self.db.queue(vec![record]);
         Ok(())
@@ -2378,7 +2392,11 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
                 wake: q.wake,
                 response_to: None,
             };
-            if reply.push(d) && with_later {
+            let given = reply.push(d);
+            if given {
+                self.waits.given(now, key, (*set, *index));
+            }
+            if given && with_later {
                 q.copies.push((now, prefix));
                 ops.push(Op::Put {
                     key: Key::Request(q.handle),
@@ -2499,7 +2517,8 @@ impl<R: RngCore + CryptoRng, S: Store> Server<R, S> {
         }
         let retained = self.retained_expiry.first().map(|(at, _)| *at);
         let device = self.timers.first().map(|(at, _)| *at);
-        earliest(earliest(retained, device), self.sessions.next_deadline())
+        let next = earliest(earliest(retained, device), self.sessions.next_deadline());
+        earliest(next, self.waits.next_deadline())
     }
 }
 

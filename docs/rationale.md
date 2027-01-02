@@ -136,9 +136,6 @@ lists what was tested and what was measured.
   A request with an expiry time in device time would need one exchange,
   but also a new CoAP option and a clock report from the device. It is
   not part of version 1.
-- **Server push.** An online gateway could keep a connection on which
-  the server sends downlinks at once. Version 1 has only the request
-  from the gateway.
 - **Recovery from a compromised server key** without contact to each
   device.
 - **Quantum-resistant key exchange.** The EDHOC suites for it are not

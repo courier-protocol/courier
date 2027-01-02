@@ -69,7 +69,13 @@ async fn uplink_and_downlink_over_https() {
     let log = Box::new(move |l| drop(tx.send(l)));
     let central = virtual_device::start(&identity, &home, events, log).unwrap();
     central.uplink("21.5");
-    let machine = Gateway::new(Config::default(), OsRng);
+    let machine = {
+        let config = Config {
+            wait: true,
+            ..Config::default()
+        };
+        Gateway::new(config, OsRng)
+    };
     tokio::spawn(gateway::run(
         machine,
         central.clone(),
@@ -82,9 +88,9 @@ async fn uplink_and_downlink_over_https() {
     assert_eq!(line, format!("uplink from {}: 21.5", server::hex(&id)));
     wait_for(&mut device_lines, "device: response got 21.5").await;
 
-    // The server holds no downlink back: the gateway gets it with the next sync.
+    // The device has nothing to send. The gateway waits for requests of the server, so it does
+    // not need the next sighting after 60 s.
     server::send(&demo, &id, "blink").unwrap();
-    central.uplink("22.0");
     wait_for(&mut device_lines, "device: request blink").await;
     wait_for(&mut server_lines, "response 2.04").await;
 }

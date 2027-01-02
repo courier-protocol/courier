@@ -31,7 +31,7 @@ pub use machine::Gateway;
 pub use courier_core::adv::Profile;
 pub use courier_core::cbor::ServerName;
 pub use courier_core::ids::Eid;
-pub use courier_core::sync::{Consent, Location, SyncRequest, SyncResponse};
+pub use courier_core::sync::{Consent, Location, SyncRequest, SyncResponse, WaitRequest};
 pub use courier_core::time::{Duration, Instant};
 
 /// BLE device address as the central reports it. It changes with the EID (Section 3.3) and is
@@ -75,6 +75,10 @@ pub struct Config {
     /// The gateway offers blob transfer (Section 7). It needs the feature `blob`. On a metered
     /// network the operator has to agree (Section 7.5).
     pub blob: bool,
+    /// The gateway holds a wait request open at each server that offers it and whose devices it
+    /// hears (Section 6.8). It also connects at once for a new downlink to a device that it heard
+    /// in the last 60 s. Default false. The driver must handle [`Action::Cancel`].
+    pub wait: bool,
     /// The gateway is a tool for the local claim and connects while `CLAIM` is set
     /// (Section 4.6).
     pub claim_tool: bool,
@@ -100,6 +104,7 @@ impl Default for Config {
             allow_private_addresses: false,
             carry_time_s: 0,
             blob: false,
+            wait: false,
             claim_tool: false,
             max_connections: 4,
             collect_sightings: courier_core::consts::SYNC_SIGHTING_COLLECT,
@@ -117,6 +122,10 @@ pub enum NetRequest {
     Consent { name: ServerName },
     /// `POST /.well-known/courier/sync`.
     Sync { name: ServerName, body: SyncRequest },
+    /// `POST /.well-known/courier/wait`. The server answers after up to 50 s. The result is
+    /// [`NetResponse::Sync`]; status 204 is an empty [`SyncResponse`]. The request does not count
+    /// for [`BleCentral::network_busy`].
+    Wait { name: ServerName, body: WaitRequest },
     /// `GET /.well-known/courier/blob/<id>/map`.
     BlobMap { name: ServerName, blob_id: [u8; 16] },
     /// `GET /.well-known/courier/blob/<id>/data` with a byte range.
@@ -170,6 +179,9 @@ pub type NetResult = Result<NetResponse, NetError>;
 pub trait Transport {
     /// Starts a request. The driver reports the result later with [`Event::Net`].
     fn start(&mut self, id: RequestId, request: NetRequest);
+    /// Ends a request without a result. Only [`NetRequest::Wait`] is cancelled. The machine
+    /// ignores a result that still arrives.
+    fn cancel(&mut self, _id: RequestId) {}
 }
 
 /// BLE central driver of a gateway.
@@ -238,10 +250,24 @@ pub enum Event<'a> {
 /// Output of the state machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    Connect { addr: BleAddr },
-    Write { conn: ConnId, frame: Vec<u8> },
-    Disconnect { conn: ConnId },
-    Net { id: RequestId, request: NetRequest },
+    Connect {
+        addr: BleAddr,
+    },
+    Write {
+        conn: ConnId,
+        frame: Vec<u8>,
+    },
+    Disconnect {
+        conn: ConnId,
+    },
+    Net {
+        id: RequestId,
+        request: NetRequest,
+    },
+    /// Ends the wait request with this identifier.
+    Cancel {
+        id: RequestId,
+    },
 }
 
 /// Observer of a [`Gateway`]: each event that the machine handles, then each action that it
@@ -258,6 +284,8 @@ pub struct SavedName {
     pub name: ServerName,
     /// The server offers blobs.
     pub blobs: bool,
+    /// The server offers wait requests.
+    pub waits: bool,
     /// Rest of the validity.
     pub valid_for: Duration,
 }
@@ -303,6 +331,7 @@ pub fn dispatch<B: BleCentral, T: Transport>(actions: &mut Vec<Action>, ble: &mu
             Action::Write { conn, frame } => ble.write(conn, &frame),
             Action::Disconnect { conn } => ble.disconnect(conn),
             Action::Net { id, request } => net.start(id, request),
+            Action::Cancel { id } => net.cancel(id),
         }
     }
 }

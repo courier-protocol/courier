@@ -103,6 +103,13 @@ You give the library its settings in the structure `Config`. Its field
 makes requests faster, but it causes more traffic. The library uses 900 seconds
 and the test server 60.
 
+With the field `wait` the server offers that a gateway waits. Such a gateway holds one
+request open, and a request for a device near it leaves the server at once. The test
+server uses it. The library has it switched off, because each waiting gateway keeps one
+connection open. `limits.waits_total` and `limits.waits_per_prefix` bound their number.
+With a server of your own, give `Server::take_answers` a place after each call, or use
+`courier-net`, which does this.
+
 ## What the server needs on the internet
 
 A gateway finds the server by the name that the device sends. This name has no

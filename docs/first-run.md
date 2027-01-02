@@ -99,8 +99,8 @@ Now send something in the other direction.
 6. Type `hello device` in the terminal of the server and press Enter.
 
    The server prints `downlink ...: queued`. A `downlink` is a request from the
-   server to the device. It can take more than a minute until the device gets
-   it. Then the gateway terminal shows `device: request hello device`, and the
+   server to the device. The gateway waits for such requests and brings it to the
+   device after some seconds. Then the gateway terminal shows `device: request hello device`, and the
    server shows `response 2.04`. This number is the code for success.
 
 7. Press Ctrl-C in both terminals to end the programs.

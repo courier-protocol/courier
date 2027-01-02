@@ -40,6 +40,9 @@ pub struct Limits {
     pub responses_per_device: usize,
     /// Abandoned downlink requests per device whose response the server still recognizes.
     pub abandoned_per_device: usize,
+    /// Open wait requests (Section 6.8) in total and per source prefix.
+    pub waits_total: usize,
+    pub waits_per_prefix: usize,
 }
 
 impl Default for Limits {
@@ -60,6 +63,8 @@ impl Default for Limits {
             failed_combined_total: c::FAILED_COMBINED_TOTAL,
             responses_per_device: 4096,
             abandoned_per_device: 32,
+            waits_total: 2048,
+            waits_per_prefix: 32,
         }
     }
 }

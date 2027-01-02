@@ -1,6 +1,6 @@
 //! Demo gateway: BLE with btleplug, HTTPS to the servers. It holds no keys.
 //!
-//! `courier-gateway [--ca FILE] [--resolve NAME=IP:PORT] [--allow-private] [--no-blob]
+//! `courier-gateway [--ca FILE] [--resolve NAME=IP:PORT] [--allow-private] [--no-blob] [--no-wait]
 //!                  [--allow-private-for NAME]... [--verbose] [--radio-bridge IP:PORT]
 //!                  [--virtual-device DIR [--every SECONDS]]`
 //!
@@ -8,6 +8,8 @@
 //! `--allow-private-for` permits this server in the own network: private ranges and the networks
 //! of the own interfaces. If `--resolve` gives the address of the same name, each address passes,
 //! also loopback, because the operator typed it.
+//! The gateway holds one request open at each server that offers it, so a message of the server
+//! arrives at once. `--no-wait` switches this off.
 //! `--virtual-device` replaces the radio with a device in this process (feature `server`).
 //! `--radio-bridge` is for tests with a virtual controller, see `courier_demo::bridge`.
 //!
@@ -61,6 +63,7 @@ async fn main() -> Result<(), Error> {
     let mut args = Args::from_env();
     let client = client_config(&mut args)?;
     let blob = !args.switch("--no-blob");
+    let wait = !args.switch("--no-wait");
     let verbose = args.switch("--verbose");
     let radio = args.value("--radio-bridge")?;
     #[cfg(feature = "server")]
@@ -73,6 +76,7 @@ async fn main() -> Result<(), Error> {
     let config = Config {
         allow_private_addresses: client.allow_private_addresses,
         blob,
+        wait,
         ..Config::default()
     };
     let machine = Gateway::new(config, OsRng);

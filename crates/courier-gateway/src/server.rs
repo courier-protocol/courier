@@ -4,11 +4,12 @@ use crate::cache::doubling;
 use crate::{NetError, RequestId};
 use courier_core::consts::{
     CONSENT_FAILURE_FIRST, CONSENT_FAILURE_MAX, CONSENT_VALIDITY_MAX_S, CONSENT_VALIDITY_MIN_S,
-    SIGHTING_INTERVAL_DEFAULT_S, SYNC_RETRY_FIRST, SYNC_RETRY_MAX,
+    SIGHTING_INTERVAL_DEFAULT_S, SYNC_RETRY_FIRST, SYNC_RETRY_MAX, WAIT_RETRY_FIRST,
+    WAIT_RETRY_MAX, WAIT_SPACING,
 };
 use courier_core::ids::Eid;
 use courier_core::time::{Duration, Instant};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Shortest sighting interval that the gateway uses. SPEC-GAP: key 3 of the sync response has
 /// no lower bound. With 0 every advertisement would cause a sync. A longer interval than the
@@ -28,11 +29,59 @@ pub(crate) struct SightingState {
     pub located: Option<Instant>,
 }
 
+/// Wait request towards one server (Section 6.8).
+#[derive(Debug, Default)]
+pub(crate) struct Wait {
+    /// The open request and its EIDs.
+    pub open: Option<RequestId>,
+    pub eids: BTreeSet<Eid>,
+    /// A request has to start: an EID is new, or the last request ended.
+    pub due: bool,
+    /// No start before this time.
+    pub not_before: Option<Instant>,
+    pub failures: u32,
+    /// The server asked for the delay. A new Internet connection does not end it.
+    pub overloaded: bool,
+}
+
+impl Wait {
+    pub fn ended(&mut self) {
+        self.open = None;
+        self.eids.clear();
+        self.due = true;
+    }
+
+    /// `random` spreads the gateways after a fault of the server: 0 to `u32::MAX` adds up to one
+    /// half to the time of the server, and is a factor of 0.5 to 1.5 for the own time.
+    pub fn failed(&mut self, now: Instant, error: &NetError, random: u32) {
+        let part = |ms: u64| (u128::from(ms) * u128::from(random) / u128::from(u32::MAX)) as u64;
+        let ms = match error {
+            NetError::Overloaded {
+                retry_after_s: Some(s),
+            } => {
+                self.overloaded = true;
+                let ms = u64::from((*s).clamp(1, RETRY_AFTER_MAX_S)) * 1000;
+                ms + part(ms / 2)
+            }
+            _ => {
+                self.failures = self.failures.saturating_add(1);
+                let ms = doubling(WAIT_RETRY_FIRST, self.failures, WAIT_RETRY_MAX).as_millis();
+                ms / 2 + part(ms)
+            }
+        };
+        let until = now.plus(Duration::from_millis(ms));
+        self.not_before = Some(self.not_before.map_or(until, |t| t.max(until)));
+    }
+}
+
 pub(crate) struct Server {
     pub hint: [u8; 4],
     pub last_used: Instant,
     /// The server offers blobs (key 3 of `consent`).
     pub blobs: bool,
+    /// The server offers wait requests (key 4 of `consent`).
+    pub waits: bool,
+    pub wait: Wait,
     /// Cached success of the consent check.
     pub passed_until: Option<Instant>,
     /// The name passed a check before. It is no new name.
@@ -63,6 +112,8 @@ impl Server {
             hint,
             last_used: now,
             blobs: false,
+            waits: false,
+            wait: Wait::default(),
             passed_until: None,
             ever_passed: false,
             failures: 0,
@@ -90,8 +141,10 @@ impl Server {
         self.backoff.is_some_and(|t| !now.reached(t))
     }
 
-    pub fn check_passed(&mut self, now: Instant, validity_s: u32, blobs: bool) {
+    pub fn check_passed(&mut self, now: Instant, validity_s: u32, blobs: bool, waits: bool) {
         self.blobs = blobs;
+        self.waits = waits;
+        self.wait.due = true;
         let v = validity_s.clamp(CONSENT_VALIDITY_MIN_S, CONSENT_VALIDITY_MAX_S);
         self.passed_until = Some(now.plus(Duration::from_secs(u64::from(v))));
         self.ever_passed = true;
@@ -148,8 +201,14 @@ impl Server {
     }
 
     /// The gateway has a new Internet connection.
-    pub fn came_online(&mut self) {
+    pub fn came_online(&mut self, now: Instant) {
         self.retry_at = None;
+        self.wait.due = true;
+        if !self.wait.overloaded {
+            self.wait.failures = 0;
+            let soon = now.plus(WAIT_SPACING);
+            self.wait.not_before = self.wait.not_before.map(|t| t.min(soon));
+        }
         if !self.overloaded {
             self.backoff = None;
             self.sync_failures = 0;

@@ -154,6 +154,8 @@ impl Peer {
                     }),
                 }
             }
+            // `Config::wait` is off.
+            NetRequest::Wait { .. } => Err(NetError::Failed),
             NetRequest::BlobMap { blob_id, .. } => {
                 let map = self.server.blob_map(&blob_id).ok_or(NetError::Failed)?;
                 Ok(NetResponse::Blob(map.to_vec()))
@@ -185,6 +187,7 @@ impl Peer {
                 Action::Write { frame, .. } => say(&format!("write {}", hex::encode(frame))),
                 Action::Disconnect { .. } => say("disconnect"),
                 Action::Net { id, request } => results.push((id, self.net(request))),
+                Action::Cancel { .. } => {}
             }
         }
         for (id, result) in results {

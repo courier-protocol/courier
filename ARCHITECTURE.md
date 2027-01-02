@@ -107,7 +107,7 @@ Tests. `cargo test --workspace` runs 485. The table has the numbers with all fea
 | `frame` | `Frame` (MSG, CTRL, BLOB), `Segmenter`, `Reassembler<N>`, `max_frame_len`, `segment_count`. |
 | `coap` | Message format of Section 5.1: `Message`, `Body`, `BodyBuilder`, `split`, `assemble`, option and code constants. |
 | `cbor` | `ServerName`, `Info`, `CtlUp`, `CtlDown`, `HomeRecord`. No heap. |
-| `sync` (feature `alloc`) | `Consent`, `SyncRequest`, `SyncResponse`, `Sighting`, `Uplink`, `Downlink`, `UpResult`, `BlobHint`. |
+| `sync` (feature `alloc`) | `Consent`, `SyncRequest`, `SyncResponse`, `WaitRequest`, `Near`, `Sighting`, `Uplink`, `Downlink`, `UpResult`, `BlobHint`. |
 | `blob` | `block_hash`, `blob_id`, `unit_len`, `verify_block`. |
 | `fw` (feature `fw-update`) | Messages of Appendix A: `FwOffer`, `FwControl`, `FwStatus`, `FetchArgs`. No SUIT processing. |
 | `io` | Traits `Clock`, `Storage` (with `Area`, `StorageKey`), `BlePeripheral`, and `RngCore`, `CryptoRng` from `rand_core` 0.6. |
@@ -249,10 +249,11 @@ enum Event { Tick, Advertisement {..}, Connected {..}, ConnectFailed {..}, MtuCh
              PrepareOffline { carry_time_s }, Net { id, result },
              Position(Option<Fix>) }          // Fix { location, age }
 gateway.snapshot(now) -> Snapshot, gateway.restore(now, Snapshot, off_for)
-enum Action { Connect { addr }, Write { conn, frame }, Disconnect { conn }, Net { id, request } }
-enum NetRequest { Consent, Sync, BlobMap, BlobData }   enum NetResponse { Consent, Sync, Blob }
+enum Action { Connect { addr }, Write { conn, frame }, Disconnect { conn }, Net { id, request },
+              Cancel { id } }                 // the result of a wait request is not needed
+enum NetRequest { Consent, Sync, Wait, BlobMap, BlobData }   enum NetResponse { Consent, Sync, Blob }
 enum NetError { Connect, Rejected, TooLarge, Overloaded, Failed, Offline }
-trait Transport { fn start(&mut self, id, request) }
+trait Transport { fn start(&mut self, id, request); fn cancel(&mut self, id) {} }
 trait BleCentral { connect, write, disconnect }
 addr::select(resolved, own_prefixes, allow_private) -> Vec<IpAddr>   // Section 6.1, step 2
 dispatch(&mut Vec<Action>, &mut impl BleCentral, &mut impl Transport)
@@ -264,6 +265,9 @@ dispatch(&mut Vec<Action>, &mut impl BleCentral, &mut impl Transport)
 Server::new(Config, Identity, rng)
 server.consent() -> Consent
 server.sync(now, source: IpAddr, body: &[u8], &mut impl Application) -> SyncReply
+server.open_wait(now, source, body, app) -> WaitReply          // Section 6.8, Config::wait
+server.close_wait(WaitId) -> bool, server.open_waits() -> usize
+server.take_answers(now) -> Vec<(WaitId, SyncResponse)>, server.next_answer()
 server.send_request(now, &DeviceId, code, inner, SendOptions) -> Result<RequestHandle, Error>
 server.abandon(now, handle), server.add_device(cred_i), server.remove_device(&DeviceId)
 server.tick(now, app), server.next_deadline()
@@ -272,8 +276,14 @@ server.respond(now, UplinkHandle, AppResponse)                 // response after
 server.add_blob(Vec<u8>) -> BlobRef, blob_map(&id), blob_data(&id)           // feature blob
 server.offer_firmware(..), control_firmware(..), fw::status(&UplinkRequest)  // feature fw-update
 enum SyncReply { Ok(SyncResponse), Rejected, TooLarge, Overloaded { retry_after_s } }
+enum WaitReply { Now(SyncResponse), Open(WaitId), Rejected, TooLarge, Overloaded { retry_after_s } }
 trait Application { uplink(..) -> AppResponse; downlink_done(..); sighting(..) }
 ```
+
+The server does not hold a connection. After each function of `Server`, and at
+`next_answer`, the host calls `take_answers` and sends what it gives.
+`courier_net::server::Shared` does this. The server gives a new request to one
+waiting gateway, selected at random, and to the others 5 s later.
 
 Obligations of a gateway driver:
 
@@ -302,7 +312,9 @@ and an unprotected handshake with the same `message_1` are two sessions
 Shared::new(server, app)                       // server and application behind one lock
 shared.with(|server, app, now| ..) -> Result<T, Stopped>
 shared.tick() -> Result<Duration, Stopped>, shared.is_stopped()
-trait Service { consent, sync, sync_body_max, blob_map, blob_data }
+shared.close_waits()                           // at the stop: status 503 for waiting gateways
+trait Service { consent, sync, wait, sync_body_max, blob_map, blob_data }
+enum Wait { Now(SyncResponse), Open(Waiting), Rejected, TooLarge, Overloaded { retry_after_s } }
 router(service) -> axum::Router
 serve(listener, tls, service), serve_with(listener, tls, service, ServeOptions)
 ServeOptions { tls_handshake_timeout, first_request_timeout, header_timeout, request_timeout,
@@ -320,11 +332,15 @@ tls_config(chain_pem, key_pem) -> rustls::ServerConfig      // TLS 1.3 only
   memory, so it must stay usable after a panic in one of its functions.
 - `serve` uses these defaults: 10 s for the TLS handshake, for the first
   request and for a request header, 30 s for the body and the processing
-  of a request (answer 408), 60 s without a byte in either direction, 512
+  of a request (answer 408, 50 s more for a wait request), 60 s without a byte in either direction, 512
   connections in total, 32 per source prefix (IPv4 /24, IPv6 /48), 16
   concurrent HTTP/2 requests per connection. The connection limits count
   from the TCP accept. `max_connections` must stay below the file
   descriptor limit of the process.
+- A waiting gateway uses one connection and no thread. Measured with 2,000
+  gateways over TLS 1.3 and HTTP/2 on macOS (arm64): 49 KiB of memory for each one,
+  connection and open request together
+  (`cargo test --release -p courier-net --test wait -- --ignored --nocapture`).
 - Not covered: a client that reads a response slowly but sends a byte
   within each 60 s, and a limit for the lifetime of a connection. Behind a
   reverse proxy the source address is the address of the proxy. The
@@ -496,7 +512,7 @@ A random world has 36 h with failures and 6 h without. After that every
 accepted uplink and downlink has a response. `sweep::run` accepts two
 exceptions, checks their conditions and counts them: an uplink whose index
 left the window (Section 8.4), and the late handshake of gap 46. The
-random worlds contain no
+random worlds with an odd seed use wait requests (Section 6.8). The random worlds contain no
 key update, no recovery, no change of server and no firmware update. The
 scenarios cover these cases.
 
@@ -575,6 +591,7 @@ code. "Missing" in the last column names what has no test or no code.
 | 6.5 | Forwarding rules, uplink TTL 24 h, no relay | gateway | `offline_gateway_ends_at_once_and_stores`, `uplink_ttl_is_24_h`, `sightings_wait_for_the_internet_and_expire`, `snapshot_and_restore`, `identical_uplink_is_stored_once` | The demo does not write the snapshot to a file |
 | 6.6 | Pending downlinks, responses for copies, online path, offline tags and copy limits, verification before costly work | server | `one_downlink_carries_all_reported_eids_of_a_device`, `copy_and_sighting_give_a_late_response_once`, `offline_tags_cover_the_carry_time`, `offline_copies_are_limited`, `downlink_budget`, `handshakes_per_sync`, `limits::*` | |
 | 6.7 | Cache shares, limits per EID and session, NACK when full | gateway | `cache::*` (8 tests), `full_share_gives_nack_1`, `sixteen_uplinks_per_session`, `full_uplink_limit_of_an_eid_stops_connections`, `heard_table_is_bounded` | |
+| 6.8 | Wait resource: version, limits, 50 s, one gateway first, no right beyond a sync; gateway rules for `near`, spacing, failures, one request per name; connection at once (4.6) | core, server, gateway, net | `wait::*` in server and gateway, `tests/wait.rs` in net; scenarios `a_call_reaches_a_device_near_an_online_gateway_in_seconds`, `old_servers_and_old_gateways_work_as_before`, `an_idle_gateway_waits_with_few_requests`, `a_call_while_the_address_changes_or_the_connection_fails`, `hostile_gateways_keep_no_call_from_the_others`, `a_restart_of_the_server_ends_the_waits_and_calls_work_again` | The app for phones |
 | 7 | Blob format, frames, device and gateway rules | core, device, gateway, server, net | `blob::*` in core, `blob::*` in device (12 tests), `tests_blob::*` (5 tests), `gateway blob::*`, `blob_resources`, `https::all_resources_of_a_server`; sim firmware scenarios | Blob hints from the server |
 | 8.1 | Credentials, static key only for EDHOC | security, server | `cred::*` (2 tests), `unknown_and_revoked_devices_cannot_complete`, `device_list`, `removed_device_leaves_nothing` | Hardware key storage |
 | 8.2 | EDHOC parameters, messages over CoAP, sizes 63, 56, 80 | security | `edhoc::handshake_by_reference`, `transport::appendix_b_message_sizes`, `edhoc::ead_items_in_message_1`, `edhoc::ead_items_in_message_3`, `edhoc_vectors::device_rejects_a_c_r_that_has_not_4_bytes`, RFC 9529 traces | Suites 0 and 3 |
@@ -746,6 +763,6 @@ with a known weakness or because two safe readings exist: 26, 28, 35, 46,
 | 65 | App. A, 5.1 | "An offer with a content key is about 332 bytes and fits one message." No limit for the envelope. A device with the minimum message limit of 512 bytes cannot take an offer with a larger envelope, and block-wise transfer is not implemented. | The largest envelope of the structure has 343 bytes (`courier_suit::ENVELOPE_MAX`). The offer with it is a message of 424 bytes. | State the structure and its largest size (343 bytes). Block-wise transfer is then not necessary for this profile. |
 | 66 | App. A | Rule 3 does not cover a power loss around the trial boot. (a) Between the stored state "trial boot" and the hand-over to the bootloader the old image starts in the state "trial boot". (b) After a rollback by the bootloader the old image also starts in this state. In both cases the old image could report its own local test and confirm a sequence number that does not run. (c) If the device records "confirmed" before the bootloader knows it, a power loss leaves the new number with the old image. | `Application::fw_new_image_runs` tells which image runs. (a) The device installs once more. (b) It reports state 7. For (c) the bootloader is told first, then `fw_trial_result`. Without the function (default) the product has this duty. | Rule 3: "The device MUST confirm an update only while the image of the manifest runs. It makes the image permanent before it raises the confirmed number." |
 | 67 | App. A | Rule 8 does not say when a new author key becomes valid and when an old one ends. | The keys are part of the image. A new key is valid while the new image runs, also in the trial boot. An old key ends with the first image that does not contain it. A device that misses updates trusts a revoked key until it gets such an image. | State both points of time. Add that a manifest of a revoked key with a higher sequence number is still accepted by a device that has not updated. |
-| 68 | 6.4 | A request for a device without a session waits until the gateway reports the next sighting. The default interval of 900 s delays a request by up to 15 minutes, although the device is near a gateway that is online. | The demo server asks for 60 s, the least value that the gateway accepts. A request then takes up to about 2 minutes, with the hold-down of 60 s. | Let the server announce waiting downlinks to a gateway that reported the EID within the interval, for example in the answer of a long poll. |
+| 68 | 6.4 | A request for a device without a session waits until the gateway reports the next sighting. The default interval of 900 s delays a request by up to 15 minutes, although the device is near a gateway that is online. | The demo server asks for 60 s, the least value that the gateway accepts. A request then takes up to about 2 minutes, with the hold-down of 60 s. | Let the server announce waiting downlinks to a gateway that reported the EID within the interval, for example in the answer of a long poll. Solved by Section 6.8. |
 | 69 | 4.2 | No statement about the flow control on the device. A unit of 4096 bytes arrives as 18 frames in Write Without Response. A device whose receive queue has fewer entries loses a frame and ends the session. | The Zephyr port blocks the receive callback of the Bluetooth host for up to 2 s. The link layer then slows the gateway. | "A device MUST use the flow control of the link layer when it cannot take a frame." |
 | 70 | App. A | Rule 3 gives the trial boot no time limit and does not cover an image that fails before the protocol stack runs. (a) Such an image cannot report a failed test, and with a bootloader that reverts at the next reset it stays until somebody removes the power. (b) After a revert the previous image is in the state "trial boot". If its record of the rollback is not written, its own local test must not confirm the new sequence number. | (a) The Zephyr port starts a timer before `main()` if MCUboot runs the image for a trial. It resets the device 30 s after the time for the local test (default 300 s). An optional hardware watchdog does the same 30 s later. (b) `courier-device` refuses `Passed` in a boot in which the image check found the previous image. | Rule 3: "The device MUST end a trial boot without a result after a time that the product sets, also if the new image does not start the protocol stack. Only the new image can report a passed test." |

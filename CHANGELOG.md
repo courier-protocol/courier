@@ -3,6 +3,35 @@
 The version is the value `version` in `Cargo.toml`. All crates have the same
 version. Below 1.0 each version can change the protocol and the interfaces.
 
+## 0.3.0
+
+Not released.
+
+Compatibility: the protocol version is still 1. Devices need no change. Gateways and
+servers of 0.1.0, 0.2.0 and 0.3.0 work together.
+
+Programs that use the crates need changes. These changes break the build:
+
+- `courier-core`, `sync::Consent` has the new field `wait`.
+- `courier-gateway`: `NetRequest` has the new variant `Wait`, `Action` has the new variant
+  `Cancel`, and `SavedName` has the new field `waits`. A program that leaves
+  `Config::wait` at `false` never sees the new variants.
+- `courier-server`: `Config` has the new field `wait`, and `Limits` has the new fields
+  `waits_total` and `waits_per_prefix`. `Config::new` and `Limits::default` set them.
+
+Added:
+
+- A gateway that is online can wait for requests to devices near it. It holds one
+  request open at `/.well-known/courier/wait`, and the server answers as soon as it has a
+  request for one of these devices (specification, Section 6.8). The gateway then connects
+  at once to a device that it received in the last 60 seconds (Section 4.6). In the
+  simulator 40 requests with their answers took 0.2 s to 0.4 s, and without this function
+  34 s to 853 s. The setting is `Config::wait`, in the server and in the gateway. It is off.
+- `courier-net`: `Service::wait`, and `Shared::close_waits` for the stop of a server. A
+  service without an own `wait` refuses such requests.
+- Demo programs: server and gateway use the function. `courier-gateway --no-wait` switches
+  it off.
+
 ## 0.2.0
 
 Alpha software: no independent expert examined the cryptography.

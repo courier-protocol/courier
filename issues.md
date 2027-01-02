@@ -984,3 +984,46 @@ cannot detect this.
 Proposal: Measure the time from the reception of an EID to the position on
 phones, in the foreground and in the background. Then decide if the
 accuracy must include the speed of the gateway.
+
+### R-18 The time of 5 s in Section 6.8 is not measured (P2)
+
+Location: §4.6, §6.8 (D-35).
+
+A server gives a new downlink request to one waiting gateway. After 5 s
+without a verified response it gives the request to all other waiting
+gateways near the device. In the prototype with one gateway and one device
+the time from the call to the answer was 4.7 s to 11.5 s. In most cases the
+other gateways therefore also get the request and can connect to the
+device. Each connection takes a token of the connection budget. A verified
+message returns the token only for the session that carried it.
+
+Proposal: Measure two and more gateways near one device. Compare 5 s with
+10 s and 15 s: the time to the answer, and the connections without a
+message. Consider a wait request that reports a running connection, so that
+the server waits longer for an active gateway.
+
+### R-19 The limit of open wait requests per source address (P2)
+
+Location: §6.8 (D-34).
+
+Many gateways of one operator can be behind one NAT address. An attacker can
+have many addresses. A limit per address is too strict for the first case and
+does not stop the second. A gateway has no identity, so the server cannot
+distinguish the two cases. A refused gateway works as without wait.
+
+Proposal: State a least value for the limit per address. Consider places that
+only a request with at least one resolved EID can use, because an attacker
+must have received such an EID.
+
+### R-20 A wait request reports the presence of devices more often (P2)
+
+Location: §6.8, §8.9.
+
+A sync reports an EID once per sighting interval. A wait request follows each
+change of the EIDs near the gateway. The server thus learns the time of a
+change of the EIDs with an accuracy of some seconds. This applies also to a
+server whose hint equals that of another server.
+
+Proposal: Decide if a gateway must limit wait requests to EIDs whose name it
+read from `info`. This removes the case of an equal hint, but a gateway must
+then connect to each new EID once.
