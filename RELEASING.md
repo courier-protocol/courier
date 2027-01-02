@@ -21,8 +21,8 @@ refers to a released tag and its commit hash.
 5. Push the tag.
 
    ```
-   git tag -a v0.2.0 -m "Courier 0.2.0"
-   git push <remote> v0.2.0
+   git tag -a v0.3.0 -m "Courier 0.3.0"
+   git push <remote> v0.3.0
    ```
 
    The workflow `release` builds from the tag, runs all checks, attests the files
@@ -32,13 +32,13 @@ refers to a released tag and its commit hash.
    attestation.
 
    ```
-   scripts/release.sh verify v0.2.0
+   scripts/release.sh verify v0.3.0
    ```
 
 7. Start one of the programs, then publish the draft.
 
    ```
-   gh release edit v0.2.0 --draft=false
+   gh release edit v0.3.0 --draft=false
    ```
 
 GitHub does not permit a change of a published release or of its tag. To correct

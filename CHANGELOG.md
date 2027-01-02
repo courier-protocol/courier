@@ -5,7 +5,13 @@ version. Below 1.0 each version can change the protocol and the interfaces.
 
 ## 0.3.0
 
-Not released.
+Alpha software: no independent expert examined the cryptography.
+
+Tested on 2 January 2027 with one Thingy:53 over real Bluetooth, and the gateway program on
+a Mac. In a first run 4 of 6 requests of the server had an answer within 10 s, one after
+10.3 s, and one had no answer after 30 s. After a restart of the device, 13 of 13 requests
+had an answer, after 1.8 s to 16.8 s, median 2.3 s. Two or more gateways near one device
+were not tested.
 
 Compatibility: the protocol version is still 1. Devices need no change. Gateways and
 servers of 0.1.0, 0.2.0 and 0.3.0 work together.
