@@ -6,7 +6,7 @@
   <a href="docs/introduction.md">Introduction</a>
   · <a href="docs/first-run.md">First run</a>
   · <a href="docs/README.md">Documentation</a>
-  · <a href="spec.md">Specification</a>
+  · <a href="https://courier-protocol.github.io/courier/">Specification</a>
   · <a href="whitepaper/courier-whitepaper.pdf">Whitepaper</a>
 </p>
 
@@ -126,7 +126,7 @@ parts.
 | [Security](docs/security.md) | What the encryption protects, and what it does not protect |
 | [Limits](docs/limits.md) | Test results, missing parts and known problems |
 | [Glossary](docs/glossary.md) | Technical terms |
-| [Specification](spec.md) | The protocol, byte by byte |
+| [Specification](https://courier-protocol.github.io/courier/) | The protocol, byte by byte, with all versions and the open issues |
 | [Rationale](docs/rationale.md) | Reasons for the design, drawbacks, alternatives and open questions |
 | [Architecture](ARCHITECTURE.md) | Crates and interfaces of the implementation |
 | [Changelog](CHANGELOG.md) | Changes of each version |

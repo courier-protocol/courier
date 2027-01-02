@@ -37,7 +37,7 @@ jobs:
           code=true
           if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null &&
               ! git diff --name-only "$BASE" HEAD | grep -qvE \
-                '^(docs|brand|whitepaper|\.github/assets)/|^(README|ARCHITECTURE|CHANGELOG|RELEASING|issues)\.md$'; then
+                '^(docs|brand|site|whitepaper|\.github/assets)/|^(README|ARCHITECTURE|CHANGELOG|RELEASING|issues)\.md$|^scripts/(build-site|spec-page|spec-comments)\.py$|^\.github/workflows/pages\.yml$'; then
             code=false
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"

@@ -36,6 +36,7 @@ subject. The [glossary](glossary.md) explains the terms that they use most.
 | Document | Content |
 |----------|---------|
 | [`spec.md`](../spec.md) | The protocol, byte by byte, in the layout of an RFC. It is the only normative document. In a case of doubt it decides. |
+| [`spec-comments.md`](spec-comments.md) | The page of the specification: versions, comments, and the tool for agents that comment. |
 | [`rationale.md`](rationale.md) | Reasons for the design, drawbacks, alternatives and open questions. Not normative. |
 | [`ARCHITECTURE.md`](../ARCHITECTURE.md) | The Rust implementation: crates, interfaces, known gaps |
 | [`issues.md`](../issues.md) | Open issues of the specification, in section R |
